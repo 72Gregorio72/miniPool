@@ -216,12 +216,12 @@ public static class WorldMap
 
     /// <summary>
     /// The menu camera (rotation rot, vertical fov, aspect) over the map: every tournament in frame, right of the world card
-    /// (the left `CardSide` of the screen), nudged a little toward tournament `w` as it changes. Unchanged if it can't see the felt.
+    /// (the left `cardLeft` of the screen, or the bottom `cardBottom` on an upright phone), nudged a little toward tournament `w` as it changes. Unchanged if it can't see the felt.
     /// shortcut: the framing is exact for a camera looking straight down, loose for a tilted one; fit the frustum if the prefab camera tilts a lot.
     /// </summary>
-    public static (Vector3, Quaternion) CameraOn(int w, Vector3 pos, Quaternion rot, float fov = 60, float aspect = 16 / 9f)
+    public static (Vector3, Quaternion) CameraOn(int w, Vector3 pos, Quaternion rot, float fov = 60, float aspect = 16 / 9f, float cardLeft = 0.22f, float cardBottom = 0)
     {
-        const float CardSide = 0.22f, Margin = 0.9f, Nudge = 0.08f;
+        const float Margin = 0.9f, Nudge = 0.08f;
         var fwd = rot * Vector3.forward;
         if (fwd.y > -0.05f) return (pos, rot);
         Vector3 right = rot * Vector3.right, up = rot * Vector3.up;
@@ -231,10 +231,10 @@ public static class WorldMap
         var pins = Enumerable.Range(0, Worlds.Themes.Length).Select(i => Project(Worlds.Themes[i].city)).ToList();
         float x0 = pins.Min(p => Vector3.Dot(p, right)), x1 = pins.Max(p => Vector3.Dot(p, right));
         float z0 = pins.Min(p => Vector3.Dot(p, up)), z1 = pins.Max(p => Vector3.Dot(p, up));
-        float tanV = Mathf.Tan(fov * 0.5f * Mathf.Deg2Rad), tanH = tanV * aspect, usable = 2 - 2 * CardSide - 0.08f;
-        float dist = Mathf.Max((x1 - x0 + 2 * Margin) / (usable * tanH), (z1 - z0 + 2 * Margin) / (1.8f * tanV));
-        // the box's center lands in the middle of the part of the screen right of the card
-        float cx = (x0 + x1) / 2 - (CardSide - 0.04f) * tanH * dist, cz = (z0 + z1) / 2;
+        float tanV = Mathf.Tan(fov * 0.5f * Mathf.Deg2Rad), tanH = tanV * aspect, usable = 2 - 2 * cardLeft - 0.08f, usableV = 1.8f - 2 * cardBottom;
+        float dist = Mathf.Max((x1 - x0 + 2 * Margin) / (usable * tanH), (z1 - z0 + 2 * Margin) / (usableV * tanV));
+        // the box's center lands in the middle of the part of the screen right of (or above) the card
+        float cx = (x0 + x1) / 2 - Mathf.Max(0, cardLeft - 0.04f) * tanH * dist, cz = (z0 + z1) / 2 - cardBottom * tanV * dist;
         var ground = right * cx + up * cz + (pins[w % pins.Count] - (right * (x0 + x1) / 2 + up * cz)) * Nudge;
         ground.y = 0;
         return (ground - fwd * dist, rot);

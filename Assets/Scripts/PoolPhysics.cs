@@ -104,11 +104,11 @@ public static class PoolPhysics
         hitPath.Clear();
         var balls = lv.balls;
         var saved = new (Vector3 p, Vector3 v, Vector3 w, bool falling, bool airborne, Vector2Int? cell, bool armed, LevelBuilder.Pocket pocket,
-            float belt, bool onBelt, bool carried, System.Action<Ball> onHit, float loaded, Vector3 launch)[balls.Count];
+            float belt, bool onBelt, bool carried, System.Action<Ball> onHit, float loaded, Vector3 launch, Vector3 muzzle)[balls.Count];
         for (int i = 0; i < balls.Count; i++)
         {
             var b = balls[i];
-            saved[i] = (b.transform.position, b.v, b.w, b.falling, b.airborne, b.cell, b.boostArmed, b.pocket, b.beltSpeed, b.onBelt, b.carried, b.onCueHit, b.loaded, b.launch);
+            saved[i] = (b.transform.position, b.v, b.w, b.falling, b.airborne, b.cell, b.boostArmed, b.pocket, b.beltSpeed, b.onBelt, b.carried, b.onCueHit, b.loaded, b.launch, b.muzzle);
             b.onCueHit = null;
         }
         float time = lv.time;
@@ -134,8 +134,8 @@ public static class PoolPhysics
             var b = balls[i];
             var s = saved[i];
             b.transform.position = s.p;
-            (b.v, b.w, b.falling, b.airborne, b.cell, b.boostArmed, b.pocket, b.beltSpeed, b.onBelt, b.carried, b.onCueHit, b.loaded, b.launch) =
-                (s.v, s.w, s.falling, s.airborne, s.cell, s.armed, s.pocket, s.belt, s.onBelt, s.carried, s.onHit, s.loaded, s.launch);
+            (b.v, b.w, b.falling, b.airborne, b.cell, b.boostArmed, b.pocket, b.beltSpeed, b.onBelt, b.carried, b.onCueHit, b.loaded, b.launch, b.muzzle) =
+                (s.v, s.w, s.falling, s.airborne, s.cell, s.armed, s.pocket, s.belt, s.onBelt, s.carried, s.onHit, s.loaded, s.launch, s.muzzle);
         }
         lv.time = time;
         UpdateMoving(lv);
@@ -266,8 +266,7 @@ public static class PoolPhysics
                 if (b.loaded > 0) continue;
                 b.loaded = 0;
                 var flat = new Vector3(b.launch.x, 0, b.launch.z).normalized;
-                p += (flat * Mathf.Cos(CannonElevation * Mathf.Deg2Rad) + Vector3.up * Mathf.Sin(CannonElevation * Mathf.Deg2Rad)) * (CannonHalf - CannonInside);
-                b.transform.position = p;
+                b.transform.position = p = b.muzzle;
                 b.v = b.launch;
                 b.w = new Vector3(b.v.z / R, 0, -b.v.x / R);
                 b.airborne = true;
@@ -283,6 +282,7 @@ public static class PoolPhysics
             }
             lv = top.Sheet(p);
             b.onBelt = false;
+            if (!b.falling) Swim(lv, b, ref p, top.LiquidAt(p), dt, predict);
             if (!b.falling && !b.airborne)
             {
                 var ground = lv.GroundAt(p);
@@ -353,10 +353,12 @@ public static class PoolPhysics
         {
             var a = balls[i];
             if (!a.gameObject.activeSelf || a.falling || a.loaded > 0) continue; // in a barrel: nothing touches it
+            bool aRests = predict && Resting(a);
             // on the cloth: 2D contacts; a flying ball (fan, ramp) hits what it meets in 3D (BallBall), and flies over what is lower
             for (int j = i + 1; j < balls.Count; j++)
             {
                 var c = balls[j];
+                if (aRests && Resting(c)) continue; // guide: two still balls don't hit each other, skip the pair
                 if (c.gameObject.activeSelf && !c.falling && c.loaded <= 0 && Rules.Collide(a.number, a.owner, c.number, c.owner)
                     && (a.airborne || c.airborne || Mathf.Abs(a.transform.position.y - c.transform.position.y) < R)) // different floors: no contact
                 {
@@ -364,7 +366,7 @@ public static class PoolPhysics
                     if (!predict && hit > 0) { Sfx.Play(Sfx.Kind.Ball, hit / 15); Juice.Hit(hit); }
                 }
             }
-            if (predict && Resting(a)) continue;
+            if (aRests) continue;
             // shortcut: walls are vertical up to their height, no tops (but gates and timed walls, GroundAt);
             // a ball coming down on a rail or block slides off it
             var ap = a.transform.position;
@@ -408,6 +410,35 @@ public static class PoolPhysics
     // a loaded ball waits CannonLoad s CannonInside along the axis from the pivot (hidden in it), then leaves from the muzzle
     public static readonly Vector3 CannonPivot = new(0, 0.5f, 0);
     public const float CannonElevation = 35f, CannonHalf = 0.45f, CannonInside = 0.1f, CannonLoad = 0.35f;
+
+    /// <summary>
+    /// A cannon's shot (angle int with its setting): the ball's center at the muzzle (from the cannon's center on the felt),
+    /// its launch velocity and the barrel's axis. With a tilt (LevelBuilder.CannonTiltOf) the ball leaves along the barrel at that
+    /// elevation, else on an arc `height` high (the old levels); either way it lands `range` tiles from the cannon's center.
+    /// </summary>
+    public static (Vector3 muzzle, Vector3 v, Vector3 axis) CannonShot(float angle, CannonModule set)
+    {
+        var d = LevelBuilder.AngleDir(angle);
+        float baseRange = set ? set.range : CannonRange, range = LevelBuilder.CannonRangeOf(angle, set);
+        int tilt = LevelBuilder.CannonTiltOf(angle);
+        float elev = (tilt > 0 ? tilt : CannonElevation) * Mathf.Deg2Rad;
+        var local = new Vector3(0, Mathf.Sin(elev), Mathf.Cos(elev));
+        var m = CannonPivot + local * CannonHalf;
+        float h0 = m.y - R, dx = range - m.z; // above / ahead of where the ball's center lands
+        Vector3 v;
+        if (tilt > 0)
+        {
+            float vx = Mathf.Sqrt(G * dx * dx / (2 * Mathf.Max(h0 + dx * Mathf.Tan(elev), 0.05f)));
+            v = d * vx + Vector3.up * (vx * Mathf.Tan(elev));
+        }
+        else
+        {
+            float height = (set ? set.height : CannonHeight) * Mathf.Max(1, range / baseRange); // a longer shot goes higher too, so it still clears what's near
+            float vy = Mathf.Sqrt(2 * G * Mathf.Max(height - h0, 0.05f)), flight = vy / G + Mathf.Sqrt(2 * height / G);
+            v = d * (dx / flight) + Vector3.up * vy;
+        }
+        return (d * m.z + Vector3.up * m.y, v, d * local.z + Vector3.up * local.y);
+    }
 
     public const float RampJumpSpeed = 3f; // ramp: uphill speed above which the ball leaves the top flying instead of staying on the ground
 
@@ -522,18 +553,12 @@ public static class PoolPhysics
         if (cannon && boost == Vector3.zero && b.boostArmed && Vector3.Dot(new Vector3(p.x - c.x, 0, p.z - c.y), h) >= 0)
         {
             b.boostArmed = false;
-            var set = lv.ModuleAt<CannonModule>(c);
-            float baseRange = set ? set.range : CannonRange, range = LevelBuilder.CannonRangeOf(cannonAngle, set);
-            float height = (set ? set.height : CannonHeight) * Mathf.Max(1, range / baseRange); // a longer shot goes higher too, so it still clears what's near
-            // loaded into the barrel (Step fires it after CannonLoad s): out of the muzzle, high up and a bit ahead,
-            // on an arc that peaks `height` above the felt and lands `range` tiles from the cannon's center, on this floor
-            var d = LevelBuilder.AngleDir(cannonAngle);
-            float elev = CannonElevation * Mathf.Deg2Rad;
-            var muzzle = CannonPivot + new Vector3(0, Mathf.Sin(elev), Mathf.Cos(elev)) * CannonHalf; // center of the ball there, from the felt
-            float h0 = muzzle.y - R, vy = Mathf.Sqrt(2 * G * Mathf.Max(height - h0, 0.05f)), flight = vy / G + Mathf.Sqrt(2 * height / G);
-            b.launch = d * ((range - muzzle.z) / flight) + Vector3.up * vy;
-            var inside = CannonPivot + new Vector3(0, Mathf.Sin(elev), Mathf.Cos(elev)) * CannonInside;
-            p = new Vector3(c.x, p.y - R, c.y) + d * inside.z + Vector3.up * inside.y;
+            // loaded into the barrel (Step fires it from the muzzle after CannonLoad s), on the arc of CannonShot, on this floor
+            var (muzzle, launch, axis) = CannonShot(cannonAngle, lv.ModuleAt<CannonModule>(c));
+            var felt0 = new Vector3(c.x, p.y - R, c.y);
+            b.launch = launch;
+            b.muzzle = felt0 + muzzle;
+            p = felt0 + muzzle - axis * (CannonHalf - CannonInside);
             b.v = b.w = Vector3.zero;
             b.loaded = CannonLoad;
             if (!predict) Juice.Punch(lv, c, new Vector3(0.95f, 1.08f, 0.95f)); // gulp
@@ -594,11 +619,43 @@ public static class PoolPhysics
         return purple && TimedUp(lv.main.time, period, false) || green && TimedUp(lv.main.time, period, true);
     }
 
-    // dies (spikes, saw): drops below the counting line, scored as off the table
-    static void Kill(LevelBuilder.Level lv, Ball b, ref Vector3 p, Vector2Int punch, bool predict)
+    public const float WaterDrag = 3f, WaterLift = 0.7f, FlowSpeed = 2.5f; // water: drag (1/s), share of gravity it holds up, current speed
+
+    // in a liquid: lava vaporizes the ball; water drags it toward the current (zero in still water) and it sinks slowly
+    static void Swim(LevelBuilder.Level lv, Ball b, ref Vector3 p, LevelBuilder.Liquid liq, float dt, bool predict)
+    {
+        bool was = b.wet;
+        b.wet = liq != null;
+        if (liq == null) return;
+        if (liq.c == LevelBuilder.Lava)
+        {
+            Kill(lv, b, ref p, LevelBuilder.Level.CellOf(p), predict, true);
+            return;
+        }
+        float f = Mathf.Clamp01((liq.top - (p.y - R)) / (2 * R)), k = Mathf.Exp(-WaterDrag * f * dt); // f = how much of it is under
+        var flat = liq.flow + (new Vector3(b.v.x, 0, b.v.z) - liq.flow) * k;
+        b.v.x = flat.x;
+        b.v.z = flat.z;
+        if (b.airborne) b.v.y = b.v.y * k + G * WaterLift * f * dt;
+        if (!was && !predict && b.v.magnitude > 0.5f)
+        {
+            Sfx.Play(Sfx.Kind.Land, b.v.magnitude / 8);
+            Juice.Splash(new Vector3(p.x, liq.top, p.z), Color.white, new Color(0.55f, 0.9f, 0.95f), b.v.magnitude / 4);
+        }
+    }
+
+    // dies (spikes, saw, lava): drops below the counting line, scored as off the table
+    static void Kill(LevelBuilder.Level lv, Ball b, ref Vector3 p, Vector2Int punch, bool predict, bool vapor = false)
     {
         b.falling = true;
-        if (!predict)
+        b.wet = false;
+        if (!predict && vapor)
+        {
+            Sfx.Play(Sfx.Kind.Spikes, 0.7f); // shortcut: the spikes' sound, generate a "Lava" sizzle with make_sfx.mjs if it sounds off
+            Juice.Puff(p, Vector3.up);
+            Juice.Splash(p, new Color(1f, 0.9f, 0.5f), new Color(1f, 0.45f, 0.08f), b.v.magnitude / 4);
+        }
+        else if (!predict)
         {
             Sfx.Play(Sfx.Kind.Spikes, 1);
             Juice.Shatter(p, b.v, p.y - R, b.number);

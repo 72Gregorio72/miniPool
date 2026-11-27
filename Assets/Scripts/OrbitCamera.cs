@@ -10,6 +10,7 @@ public class OrbitCamera : MonoBehaviour
 {
     public Vector3 follow;       // what to orbit (set by the game: the cue ball while aiming)
     public Bounds table;
+    public LevelBuilder.Level level; // walls the camera stays in front of, liquids it can dive into (set with table)
     public float yaw = 90, pitch = 15, distance = 6;
     public float followSharpness = 4; // higher = tighter follow of the cue ball
     public bool Free { get; private set; }
@@ -21,6 +22,7 @@ public class OrbitCamera : MonoBehaviour
     float savedPitch, savedDistance, savedYaw, savedFreePitch, blend = 1;
     bool uiPress; // left press that started on a UI button (hint X): no orbit, no cursor lock
     float look; // Ctrl + left drag: extra camera yaw on top of the aim, so the view turns while the aim stays
+    readonly System.Collections.Generic.Dictionary<int, bool> touchOnUi = new(); // finger id -> it went down on a button
 
     public Vector3 AimDirection => Quaternion.Euler(0, yaw, 0) * Vector3.forward;
 
@@ -40,7 +42,7 @@ public class OrbitCamera : MonoBehaviour
         bool left = mouse != null && mouse.leftButton.isPressed && !uiPress;
         if (mouse != null)
             Cursor.lockState = left || mouse.rightButton.isPressed ? CursorLockMode.Locked : CursorLockMode.None;
-        if (kb != null && kb.fKey.wasPressedThisFrame) ToggleFree();
+        if (Keys.Down(Keys.Act.FreeFly)) ToggleFree();
 
         if (Free)
         {
@@ -60,6 +62,7 @@ public class OrbitCamera : MonoBehaviour
                 move.y += (kb.eKey.isPressed ? 1 : 0) - (kb.qKey.isPressed ? 1 : 0);
             }
             transform.SetPositionAndRotation(transform.position + move * (fine ? 20f : 6f) * dt, rot);
+            Underwater();
             return;
         }
 
@@ -77,24 +80,77 @@ public class OrbitCamera : MonoBehaviour
             float scroll = mouse.scroll.ReadValue().y;
             if (scroll != 0) distance = Mathf.Clamp(distance * (scroll > 0 ? 0.9f : 1.1f), 1.2f, 40);
         }
-        if (kb != null)
-        {
-            float turn = (kb.rightArrowKey.isPressed ? 1 : 0) - (kb.leftArrowKey.isPressed ? 1 : 0);
-            yaw += turn * (fine ? 2f : 30f) * dt;
-            if (kb.tKey.wasPressedThisFrame) ToggleTop();
-            if (kb.qKey.wasPressedThisFrame && look != 0) { look = 0; blend = 0; } // glide back behind the aim
-        }
+        TouchInput();
+        float turn = (Keys.Held(Keys.Act.AimRight) ? 1 : 0) - (Keys.Held(Keys.Act.AimLeft) ? 1 : 0);
+        yaw += turn * (fine ? 2f : 30f) * dt + GameUI.TouchTurn * 3f * dt; // touch fine aim: 3 degrees a second
+        look += GameUI.TouchLook * 70f * dt; // touch view buttons: the camera turns, the aim stays
+        if (Keys.Down(Keys.Act.TopView)) ToggleTop();
+        if (Keys.Down(Keys.Act.LookBack) && look != 0) { look = 0; blend = 0; } // glide back behind the aim
 
         var target = top && wholeTable ? table.center : follow;
         // soft follow: lags a fast-rolling ball a little instead of snapping to it
         pivot = Vector3.Lerp(pivot, target, 1 - Mathf.Exp(-followSharpness * dt));
         var orbitRot = Quaternion.Euler(pitch, yaw + look, 0);
-        var pos = pivot - orbitRot * Vector3.forward * distance;
+        var pos = pivot - orbitRot * Vector3.forward * distance; // goes through rails and blocks: stopping in front of them moved the camera for no visible reason
         // glide back from free flight instead of jumping
         blend = Mathf.MoveTowards(blend, 1, dt * 2);
-        float k = blend >= 1 ? 1 : 1 - Mathf.Exp(-10 * dt);
+        float k = blend >= 1 ? (GameUI.TouchMode ? 1 - Mathf.Exp(-20 * dt) : 1) : 1 - Mathf.Exp(-10 * dt); // a finger's steps are smoothed
         transform.SetPositionAndRotation(Vector3.Lerp(transform.position, pos, k), Quaternion.Slerp(transform.rotation, orbitRot, k));
         transform.position += Juice.ShakeOffset(dt);
+        Underwater();
+    }
+
+    // camera under a liquid's surface: thick fog of its color instead of the room's (restored on the way out)
+    LevelBuilder.Liquid under;
+    (FogMode mode, Color color, float start, float end) roomFog;
+    void Underwater()
+    {
+        LevelBuilder.Liquid now = null;
+        var p = transform.position;
+        if (level?.main != null && level.main.liquids.TryGetValue(LevelBuilder.Level.CellOf(p), out var list))
+            foreach (var l in list)
+                if (p.y > l.bottom && p.y < l.top) now = l;
+        if (now == under) return;
+        if (under == null) roomFog = (RenderSettings.fogMode, RenderSettings.fogColor, RenderSettings.fogStartDistance, RenderSettings.fogEndDistance);
+        under = now;
+        if (now == null) { (RenderSettings.fogMode, RenderSettings.fogColor, RenderSettings.fogStartDistance, RenderSettings.fogEndDistance) = roomFog; return; }
+        RenderSettings.fogMode = FogMode.Linear;
+        RenderSettings.fogColor = now.c == LevelBuilder.Lava ? new Color(0.98f, 0.36f, 0.06f) : new Color(0.08f, 0.42f, 0.75f); // the Liquid.shader deep colors
+        RenderSettings.fogStartDistance = 0;
+        RenderSettings.fogEndDistance = now.c == LevelBuilder.Lava ? 0.8f : 6f;
+    }
+
+    void OnDisable() { if (under != null) { under = null; (RenderSettings.fogMode, RenderSettings.fogColor, RenderSettings.fogStartDistance, RenderSettings.fogEndDistance) = roomFog; } }
+
+    // fingers that went down on the table (not on a button): one drags the orbit, two pinch the zoom
+    void TouchInput()
+    {
+        var ts = Touchscreen.current;
+        if (ts == null) return;
+        Vector2 a = default, b = default, da = default, db = default;
+        int n = 0;
+        foreach (var t in ts.touches)
+        {
+            if (!t.press.isPressed) continue;
+            int id = t.touchId.ReadValue();
+            if (t.press.wasPressedThisFrame || !touchOnUi.ContainsKey(id))
+                touchOnUi[id] = EventSystem.current && EventSystem.current.IsPointerOverGameObject(id);
+            if (touchOnUi[id] || id == GameUI.BallFinger) continue; // the finger on the cue ball pulls the shot (CueController)
+            if (n == 0) { a = t.position.ReadValue(); da = t.delta.ReadValue(); }
+            else if (n == 1) { b = t.position.ReadValue(); db = t.delta.ReadValue(); }
+            n++;
+        }
+        if (n == 1)
+        {
+            var d = da * (180f / Screen.height) * GameManager.Sensitivity; // a whole screen height = half a turn
+            yaw += d.x;
+            pitch = Mathf.Clamp(pitch - d.y, 2, 89);
+        }
+        else if (n >= 2)
+        {
+            float now = (a - b).magnitude, before = ((a - da) - (b - db)).magnitude;
+            if (now > 1 && before > 1) distance = Mathf.Clamp(distance * before / now, 1.2f, 40);
+        }
     }
 
     void ToggleFree()

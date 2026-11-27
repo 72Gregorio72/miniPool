@@ -18,14 +18,15 @@ public class Ball : MonoBehaviour
     public bool onBelt, carried;        // on a conveyor this step / carried somewhere by it over the last frame
     public bool windBlocked;            // in a wind fan's air but pressed against something in its direction (set each frame)
     public float loaded;                // seconds left inside a cannon's barrel (hidden, still), then fired with launch
-    public Vector3 launch;
+    public Vector3 launch, muzzle;      // cannon: velocity and where it leaves the barrel
+    public bool wet;                    // in a liquid on the last step (a splash when it goes in)
 
     public bool IsMoving => v != Vector3.zero || w != Vector3.zero || carried || loaded > 0;
 
     public void Stop()
     {
         v = w = Vector3.zero;
-        falling = airborne = onBelt = carried = boostArmed = false;
+        falling = airborne = onBelt = carried = boostArmed = wet = false;
         loaded = 0;
         cell = null;
         pocket = null;

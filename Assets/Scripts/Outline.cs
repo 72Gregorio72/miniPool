@@ -32,8 +32,7 @@ public static class Outline
     static void Begin(ScriptableRenderContext _, Camera cam)
     {
         if (cam != Camera.main) return;
-        var keys = Keyboard.current; // once per frame: the main camera renders once
-        if (keys != null && keys.f8Key.wasPressedThisFrame) PlayerPrefs.SetInt(Pref, (On = !On) ? 1 : 0);
+        if (Keys.Down(Keys.Act.Outline)) PlayerPrefs.SetInt(Pref, (On = !On) ? 1 : 0); // once per frame: the main camera renders once
         var data = cam.GetUniversalAdditionalCameraData();
         // the outline comes from the depth texture, which has no MSAA: SMAA smooths its steps (the default volume profile is neutral)
         data.renderPostProcessing = On;

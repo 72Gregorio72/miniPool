@@ -25,6 +25,7 @@ public class LevelDraft
         new("Panno+sponde", LevelBuilder.FeltWithRails, new Color(0.3f, 0.75f, 0.45f), 0),
         new("Sponda", '#', new Color(0.75f, 0.45f, 0.25f), 0),
         new("Sponda diag. (R)", LevelBuilder.DiagRail, new Color(0.75f, 0.45f, 0.25f), 0),
+        new("Panno diag. (R)", LevelBuilder.DiagFelt, new Color(0.3f, 0.7f, 0.4f), 0),
         new("Buca", 'O', new Color(0.25f, 0.25f, 0.25f), 0),
         new("Rampa (R)", LevelBuilder.Ramp, new Color(0.3f, 0.75f, 0.45f), 0),
         new("Bianca", '0', Color.white, 1),
@@ -45,6 +46,8 @@ public class LevelDraft
         new("Portale aranc.", LevelBuilder.PortalOrange, new Color(1f, 0.6f, 0.2f), 3),
         new("Ghiaccio", 'I', new Color(0.75f, 0.9f, 1f), 3),
         new("Sabbia", 'M', new Color(0.95f, 0.8f, 0.5f), 3),
+        new("Acqua", LevelBuilder.Water, new Color(0.3f, 0.6f, 1f), 3),
+        new("Lava", LevelBuilder.Lava, new Color(1f, 0.4f, 0.1f), 2),
         new("Tombino", 'W', new Color(0.5f, 0.5f, 0.55f), 3),
         new("Calamita", 'Z', new Color(1f, 0.3f, 0.3f), 3),
         new("Ventilatore (R)", LevelBuilder.WindFan, new Color(0.55f, 0.8f, 1f), 3),
@@ -64,7 +67,8 @@ public class LevelDraft
         ['.'] = "Panno: il tavolo su cui rotolano le palle.",
         [LevelBuilder.FeltWithRails] = "Panno con sponde automatiche intorno; dipinto su una sponda la apre, così i pezzi si uniscono.",
         ['#'] = "Sponda: la palla ci rimbalza.",
-        [LevelBuilder.DiagRail] = "Sponda diagonale: metà sponda, metà panno, cuscino in diagonale (gira di 90°).",
+        [LevelBuilder.DiagRail] = "Sponda diagonale: metà sponda, metà panno, cuscino in diagonale (gira di 90°). Senza panno davanti la metà libera resta vuota.",
+        [LevelBuilder.DiagFelt] = "Panno diagonale: metà panno, metà vuoto, senza sponda: oltre la diagonale la palla cade (gira di 90°).",
         ['O'] = "Buca: la palla ci cade dentro. Prende la forma da sola: laterale, d'angolo o buco nel panno.",
         [LevelBuilder.Ramp] = "Rampa: sale di un piano verso la freccia. Se arriva in cima veloce, la palla vola.",
         ['0'] = "Bianca: la palla che colpisci con la stecca. Ce n'è una sola.",
@@ -75,8 +79,8 @@ public class LevelDraft
         [LevelBuilder.TimedSpikes] = "Spine a tempo: 2 secondi su (la palla muore), 2 giù (si passa). Partono su.",
         [LevelBuilder.TimedSpikesInv] = "Spine a tempo verdi: al contrario delle viola (giù quando loro sono su). Partono giù.",
         ['Q'] = "Respingente: palo tondo che spinge via la palla a ogni urto.",
-        ['K'] = "Pulsante: finché una palla ci sta sopra, i cancelli del suo colore sono abbassati. Il primo è rosso, il secondo blu e così via.",
-        [LevelBuilder.Gate] = "Cancello: muro alto 1, giù solo col pulsante del suo colore premuto. Il primo è rosso, il secondo blu e così via.",
+        ['K'] = "Pulsante: finché una palla ci sta sopra, i cancelli del suo colore (e simbolo) sono abbassati. Colore: W / S (auto = il primo libero); stesso colore = stesso pulsante.",
+        [LevelBuilder.Gate] = "Cancello: muro alto 1, giù solo col pulsante del suo colore (e simbolo) premuto. Colore: W / S (auto = il primo libero); più cancelli dello stesso colore si aprono insieme.",
         [LevelBuilder.TimedWall] = "Muro a tempo: 2 secondi su, 2 giù. Parte su.",
         [LevelBuilder.TimedWallInv] = "Muro a tempo verde: al contrario dei viola (giù quando loro sono su). Parte giù.",
         ['J'] = "Ventola: la palla che ci passa sopra salta e scavalca vuoti e palle.",
@@ -85,13 +89,15 @@ public class LevelDraft
         [LevelBuilder.PortalOrange] = "Portale arancione: entrando si esce dal blu. Uno per livello.",
         ['I'] = "Ghiaccio: niente attrito, la palla scivola quasi senza rallentare.",
         ['M'] = "Sabbia: frena molto.",
+        [LevelBuilder.Water] = "Acqua: alta un piano, la palla affonda piano e rallenta. Una sopra l'altra = piscina profonda. Se accanto c'è panno si sparge per 5 caselle e trascina le palle.",
+        [LevelBuilder.Lava] = "Lava: alta un piano, vaporizza la palla che la tocca. Se accanto c'è panno si sparge per 5 caselle.",
         ['W'] = "Tombino: la palla che ci entra si ferma al centro.",
         ['Z'] = "Calamita: attira le palle in movimento vicine; se rallentano molto le lascia fermare.",
         [LevelBuilder.WindFan] = "Ventilatore: blocco solido che soffia per 3 tile verso la freccia, fermato da sponde e blocchi.",
         ['N'] = "Nastro: trasporta la palla verso la freccia.",
         [LevelBuilder.Vortex] = "Vortice: la palla che ci passa sopra curva in senso orario, sempre sullo stesso cerchio: una casella = curva di 90°, due file = inversione a U.",
         [LevelBuilder.VortexCcw] = "Vortice antiorario: come il vortice, ma la palla curva in senso antiorario.",
-        [LevelBuilder.Cannon] = "Cannone: prende la palla e la spara verso la freccia: atterra sulla X, qualunque sia la sua velocità. Gittata: W / S.",
+        [LevelBuilder.Cannon] = "Cannone: prende la palla e la spara verso la freccia lungo l'arco tratteggiato, qualunque sia la sua velocità. Gittata: W / S, alzata: Shift+W / S.",
         [LevelBuilder.PlatformTile] = "Piattaforma mobile: niente tavolo sotto, porta chi ci sta sopra. Segue gli estensori; senza, va dritta sul vuoto.",
         [LevelBuilder.Saw] = "Sega: lama che gira e segue gli estensori; la palla che la tocca muore.",
         [LevelBuilder.Track] = "Estensore: pezzo di percorso per piattaforme e seghe; chi ci arriva gira verso la sua direzione. W / S lo girano in su / giù: la piattaforma sale (scende) all'estensore sopra (sotto).",
@@ -198,7 +204,7 @@ public class LevelDraft
     public bool Moving => cut.HasValue || cutObject.HasValue;
 
     // what Sposta leaves behind: obstacles become felt, the table itself (felt, rails, pockets) stays
-    static bool Obstacle(char c) => c is not ('.' or '#' or 'O' or LevelBuilder.DiagRail);
+    static bool Obstacle(char c) => c is not ('.' or '#' or 'O' or LevelBuilder.DiagRail or LevelBuilder.DiagFelt);
 
     public static Vector2Int TileOf(Vector2Int sub) => new(Mathf.RoundToInt(sub.x / (float)LevelBuilder.Sub), Mathf.RoundToInt(sub.y / (float)LevelBuilder.Sub));
 
@@ -285,7 +291,7 @@ public class LevelDraft
         static Vector2Int Flip(Vector2Int k) => new(-k.x, k.y);
         // degrees clockwise from the far side; a diagonal rail's angle points 45° before its corner
         static int Mirror(char c, int a) => !LevelBuilder.IsOriented(c) ? a
-            : LevelBuilder.WithSetting(c == LevelBuilder.DiagRail ? 270 - LevelBuilder.DegOf(a) : 360 - LevelBuilder.DegOf(a), LevelBuilder.SettingOf(a));
+            : LevelBuilder.WithSetting(c is LevelBuilder.DiagRail or LevelBuilder.DiagFelt ? 270 - LevelBuilder.DegOf(a) : 360 - LevelBuilder.DegOf(a), LevelBuilder.SettingOf(a));
         var r = new Clip { single = clip.single, min = new Vector2Int(-clip.max.x, clip.min.y), max = new Vector2Int(-clip.min.x, clip.max.y) };
         foreach (var kv in clip.cells) r.cells[Flip(kv.Key)] = kv.Value;
         foreach (var kv in clip.objects) r.objects[Flip(kv.Key)] = kv.Value;
@@ -482,9 +488,17 @@ public class LevelDraft
     public IEnumerable<int> Links(char c) => plans.Values.SelectMany(p => p.cells.Where(kv => kv.Value == c).Select(kv => p.angles.GetValueOrDefault(kv.Key))
         .Concat(p.above.Values.SelectMany(l => l.Where(e => e.c == c).Select(e => e.angle)))).Select(a => LevelBuilder.LinkOf(a));
 
-    // a gate / button painted on k: the one already there keeps its color, a new one takes the first color no other `c` has (red, blue, ...)
+    /// <summary>Gate / button brush: the color painted (LevelBuilder.LinkColors index), -1 = auto. Same color = the button opens those gates.</summary>
+    public int link = -1;
+    public string LinkName => link < 0 ? "auto" : LevelBuilder.LinkNames[link];
+    /// <summary>The gate / button brush's color one step on: auto, red, blue, ...</summary>
+    public void StepLink(int dir) => link = Mathf.Clamp(link + dir, -1, LevelBuilder.LinkColors.Length - 1);
+
+    // a gate / button painted on k: the brush's color if chosen (recolors one already there); auto: the one already there
+    // keeps its color, a new one takes the first color no other `c` has (red, blue, ...)
     int LinkAngle(Vector2Int k, char c)
     {
+        if (link >= 0) return LevelBuilder.WithSetting(0, link);
         var (topC, topA) = above.TryGetValue(k, out var pile) && pile.Count > 0 ? pile[^1] : (cells.GetValueOrDefault(k), angles.GetValueOrDefault(k));
         if (topC == c) return topA;
         var used = Links(c).ToHashSet();

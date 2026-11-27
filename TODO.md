@@ -6,8 +6,9 @@
 - [x] **Rigiocabilità** — record (meno tiri in una partita, `GameManager.Best`) sotto ogni palla della selezione livelli; tiri minimi per livello (riga `tiri N`, campo "Tiri minimi" nell'editor) → corona = outline dorato sulla palla (`GameUI.CrownOutline`); skin sbloccabili (`BallArt.Skin.world` / `crowns`: Smeraldo = finisci il Mondo 1, Reale = corona in tutti i livelli del Mondo 1). Da fare: impostare i tiri minimi dei 15 livelli.
 - [x] **Editor livelli in gioco** — home > "Crea livelli" (`LevelEditor`, `GameUI.Editor.cs`): schede Costruisci / Modifica / Elimina, tutti i pennelli, Sposta / Copia-Incolla, pile, piani, rotazione, annulla / ripeti, prova, salvataggio in `persistentDataPath/Livelli`, esporta / importa file sul PC (`FileDialog`). Obiettivo dei livelli utente: la 8.
 - [ ] **Livelli segreti** — un livello extra per mondo, si sblocca con tutte le corone di quel mondo (come le skin `crowns`, `GameManager.WorldDone`).
-- [ ] **Lingue** — italiano / inglese: testi di `GameUI` in una tabella, scelta nelle impostazioni (PlayerPrefs).
+- [x] **Lingue** — italiano / inglese (`Lang.cs`, `Resources/Lang/en.txt`), Impostazioni > Lingua.
 - [ ] Minori: gamepad, replay dell'ultimo tiro, sblocco progressivo dei mondi.
+- [ ] Telefono: provare su un dispositivo vero (build Android/iOS), prestazioni della fisica a 1 ms, editor livelli col dito.
 
 ## Da sistemare (revisione del 2026-11-10, in ordine)
 

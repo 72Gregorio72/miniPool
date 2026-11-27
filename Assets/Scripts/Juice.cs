@@ -189,6 +189,42 @@ public static class Juice
         Object.Destroy(floor.gameObject);
     }
 
+    /// <summary>A ball dropping into a liquid: a ring of drops spreading on the surface and a few jumping up (cheap: 14 cubes, 0.5 s).</summary>
+    public static void Splash(Vector3 at, Color ring, Color drop, float strength)
+    {
+        if (Application.isPlaying) Run.StartCoroutine(Splashing(at, ring, drop, Mathf.Clamp(strength, 0.4f, 1.5f)));
+    }
+
+    static IEnumerator Splashing(Vector3 at, Color ring, Color drop, float k)
+    {
+        const int Ring = 8, Drops = 6;
+        var bits = new (Transform t, Vector3 v, float size)[Ring + Drops];
+        for (int i = 0; i < bits.Length; i++)
+        {
+            bool r = i < Ring;
+            float a = (r ? i / (float)Ring : Random.value) * Mathf.PI * 2;
+            var out_ = new Vector3(Mathf.Cos(a), 0, Mathf.Sin(a));
+            var v = r ? out_ * 1.6f * k + Vector3.up * 0.6f : out_ * Random.Range(0.3f, 0.9f) * k + Vector3.up * Random.Range(2.2f, 3.4f) * k;
+            float size = r ? 0.07f : Random.Range(0.04f, 0.07f);
+            bits[i] = (Cube(at + out_ * 0.15f, size, r ? ring : drop).transform, v, size);
+        }
+        const float life = 0.5f;
+        for (float t = 0; t < life; t += Time.deltaTime)
+        {
+            float dt = Time.deltaTime, left = 1 - t / life;
+            for (int i = 0; i < bits.Length; i++)
+            {
+                bits[i].v += Vector3.down * 12 * dt;
+                var p = bits[i].t.position + bits[i].v * dt;
+                if (i < Ring) p.y = Mathf.Max(p.y, at.y); // the ring stays on the surface
+                bits[i].t.position = p;
+                bits[i].t.localScale = Vector3.one * bits[i].size * left;
+            }
+            yield return null;
+        }
+        foreach (var b in bits) Object.Destroy(b.t.gameObject);
+    }
+
     static GameObject Cube(Vector3 at, float size, Color color)
     {
         var c = GameObject.CreatePrimitive(PrimitiveType.Cube);

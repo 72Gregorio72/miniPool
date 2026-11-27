@@ -41,6 +41,18 @@ public class LevelDraftTests
         Assert.IsTrue(back.Validate(0).Any(s => s.Contains("blu")), "the blue gate has no button");
     }
 
+    [Test] public void Gates_ChosenColorPaintsThemAllAndRecolors()
+    {
+        var d = Draft();
+        Vector2Int a = new(1, 1), b = new(2, 1), c = new(3, 1);
+        d.link = 1; // blue: three gates, one button
+        foreach (var g in new[] { a, b, c }) d.Apply('G', g, g * LevelBuilder.Sub, null, 90, 0, false, false);
+        foreach (var g in new[] { a, b, c }) Assert.AreEqual(1, LevelBuilder.LinkOf(d.angles[g]));
+        d.link = 2;
+        Assert.IsTrue(d.Apply('G', c, c * LevelBuilder.Sub, null, 90, 0, false, false), "painting a chosen color recolors it");
+        Assert.AreEqual(2, LevelBuilder.LinkOf(d.angles[c]));
+    }
+
     [Test] public void CannonRange_SurvivesTurnAndText()
     {
         var d = Draft();

@@ -24,6 +24,7 @@ public class RoomShotTests
             LevelBuilder.Room(lv);
             lv.root.position = new Vector3(5000, 0, 5000); // away from the Level Editor's preview, which lives at the origin
             var cam = new GameObject("ShotCam").AddComponent<Camera>();
+            LevelBuilder.LiquidDepth(cam);
             var rt = new RenderTexture(1280, 720, 24) { antiAliasing = 4 };
             try
             {

@@ -123,20 +123,24 @@ public static partial class LevelBuilder
                 if (c == Ramp) { RampMesh(lv, cell, felt); continue; }
                 float y = lv.BaseY(cell);
                 var op = openings.FirstOrDefault(o => o.pk.cell == cell);
-                bool diag = c == DiagRail;
-                var g = diag ? DiagDir(lv, cell) : Vector2.zero; // diagonal rail: unit vector toward its rail corner
+                bool diag = c == DiagRail, halfFelt = c == DiagFelt;
+                var g = diag || halfFelt ? DiagDir(lv, cell) : Vector2.zero; // diagonal rail: unit vector toward its rail corner (diagonal felt: its felt corner)
+                if (halfFelt) lv.hollowDiags[cell] = g; // the half away from g is empty
+                // a diagonal rail with no felt in front: an outer corner, nothing on its felt half (wood to the diagonal, no cushion)
+                bool hollow = diag && !Dirs.Any(d => Vector2.Dot(d, g) < 0 && FeltToward(lv, cell, d));
+                if (hollow) lv.hollowDiags[cell] = g;
                 bool rail = c == '#' || diag || (op != null && op.funnel != null);
                 // outer side: nothing there, or the neighbor is lower somewhere along this edge (a step down)
-                Edge Side(Vector2Int d) => IsVoid(At(t, cell + d)) || EdgeMinY(lv, cell, d) < y - 1e-3f ? Edge.Outer : Edge.Internal;
+                Edge Side(Vector2Int d) => IsVoid(At(t, cell + d)) || EmptyEdge(lv, cell + d, -d) || EdgeMinY(lv, cell, d) < y - 1e-3f ? Edge.Outer : Edge.Internal;
 
                 // felt everywhere on the table (hidden under the rails), with the holes cut out; a diagonal rail only has its felt
                 // half, extended under the cushion up to the wood face (the cushion overhangs, the felt must show beneath it)
                 var feltSquare = Poly.Square(cell, Side);
-                var feltPieces = new List<TPoly> { diag ? Poly.Clip(feltSquare, cell + g * CushionDepth, -g, Edge.Internal) : feltSquare };
+                var feltPieces = hollow ? new List<TPoly>() : new List<TPoly> { diag ? Poly.Clip(feltSquare, cell + g * CushionDepth, -g, Edge.Internal) : halfFelt ? Poly.Clip(feltSquare, cell, g, Edge.Outer) : feltSquare };
                 foreach (var o in openings) feltPieces = Poly.Subtract(feltPieces, o.circle, Edge.Hole);
                 // a pocket or diagonal rail in an ice / sand field shows that surface, not felt
                 // shortcut: only the look, the physics there stays felt; add a real surface if levels need it
-                char surface = c == 'O' || diag ? SlabAround(lv, cell) : '.';
+                char surface = c == 'O' || diag || halfFelt ? SlabAround(lv, cell) : '.';
                 var surf = surface == '.' ? felt : slabs[surface];
                 float fy = surface == '.' ? y : y + SlabHeight;
                 foreach (var p in feltPieces)
@@ -183,7 +187,7 @@ public static partial class LevelBuilder
                 // wood: pulled back by the cushion depth from the felt (on the same floor) and from the jaws
                 var top = Poly.Square(cell, Side);
                 foreach (var (p, cn) in clips[cell]) top = Poly.Clip(top, p, cn, Edge.Internal); // the rest is a Blender pocket
-                if (diag) top = Poly.Clip(top, cell + g * CushionDepth, g, Edge.WoodFace);
+                if (diag) top = hollow ? Poly.Clip(top, cell, g, Edge.Outer) : Poly.Clip(top, cell + g * CushionDepth, g, Edge.WoodFace);
                 // a diagonal rail only borders felt on its rail-side edges
                 var feltSides = Dirs.Where(d => FeltToward(lv, cell, d) && (!diag || Vector2.Dot(d, g) > 0) && Mathf.Abs(lv.BaseY(cell + d) - y) < 1e-3f).ToList();
                 foreach (var d in feltSides) top = Poly.Clip(top, (Vector2)cell + (Vector2)d * (0.5f - CushionDepth), -(Vector2)d, Edge.WoodFace);
@@ -216,7 +220,7 @@ public static partial class LevelBuilder
                     var a = (Vector2)cell + dv * 0.5f - along * 0.5f;
                     AddNose(a, a + along, -dv, y, cell);
                 }
-                if (diag)
+                if (diag && !hollow)
                 {
                     var half = new Vector2(-g.y, g.x) * Mathf.Sqrt(0.5f); // center to the corners on the diagonal
                     AddNose((Vector2)cell - half, (Vector2)cell + half, g, y, cell);
@@ -313,8 +317,11 @@ public static partial class LevelBuilder
     {
         char n = At(lv.ground, cell + d);
         if (At(lv.tiles, cell + d) is Block or WindFan) return false;
-        return IsFloor(n) || (n == DiagRail && Vector2.Dot(d, DiagDir(lv, cell + d)) > 0);
+        return IsFloor(n) || (n == DiagRail && Vector2.Dot(d, DiagDir(lv, cell + d)) > 0) || (n == DiagFelt && !EmptyEdge(lv, cell + d, -d));
     }
+
+    // the edge of cell n in direction d is on the empty half of a diagonal felt
+    static bool EmptyEdge(Level lv, Vector2Int n, Vector2Int d) => At(lv.ground, n) == DiagFelt && Vector2.Dot(d, DiagDir(lv, n)) < 0;
 
     // the surface a pocket or diagonal rail sits in: ice / sand when most of its felt neighbors on its floor are, else felt
     static char SlabAround(Level lv, Vector2Int cell)

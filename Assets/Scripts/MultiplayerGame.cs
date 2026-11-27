@@ -395,6 +395,7 @@ public partial class MultiplayerGame : MonoBehaviour
         if (!cam.TryGetComponent(out orbit)) orbit = cam.gameObject.AddComponent<OrbitCamera>();
         orbit.enabled = true;
         orbit.table = level.bounds;
+        orbit.level = level;
         var mine = players.TryGetValue(me, out var p) ? p.cue : null;
         orbit.follow = mine ? mine.transform.position : level.bounds.center;
         orbit.Snap();
@@ -525,9 +526,11 @@ public partial class MultiplayerGame : MonoBehaviour
         net.Update();
         if (net == null) return; // a message closed the match
         var kb = Keyboard.current;
-        if ((playing || building) && kb != null && kb.mKey.wasPressedThisFrame && !menuOpen) { Leave(); return; }
+        if ((playing || building) && Keys.Down(Keys.Act.Menu) && !menuOpen) { Leave(); return; }
+        ui.SetTouchHud((playing || building) && !menuOpen, false);
         // Esc = menu (the match goes on underneath); with the right button held it cancels the shot instead (CueController)
-        bool esc = kb != null && kb.escapeKey.wasPressedThisFrame && ui.escFrame != Time.frameCount;
+        bool esc = (kb != null && kb.escapeKey.wasPressedThisFrame && ui.escFrame != Time.frameCount) || GameUI.EscTap;
+        GameUI.EscTap = false;
         if (menuOpen && esc && !ui.OnSettings) CloseMenu();
         else if (!menuOpen && esc && (playing || building) && !(Mouse.current != null && Mouse.current.rightButton.isPressed)) OpenMenu();
 
@@ -792,7 +795,7 @@ public partial class MultiplayerGame : MonoBehaviour
             ui.ShowPiecePicker(Pieces.Select(t => (t.name, t.text)).ToList(), round, i => SendBuildMsg(Pick, w => w.Write(i)));
         else if (!p.placed)
             ui.ShowBuildHud($"{Pieces[p.piece].name}: attaccalo al tavolo", "Clic = attacca (le sponde vicine si aprono)   ·   R / Q = ruota   ·   Esc = menu",
-                () => SendBuildMsg(Done, _ => { }));
+                () => SendBuildMsg(Done, _ => { }), () => hoverRot = (hoverRot + 90) % 360);
         else if (pocketBy == me && PiecesDone)
             ui.ShowBuildHud("Sei arrivato primo: sposta la buca", "Clic su una sponda o sul panno = buca   ·   Esc = menu", null);
         else ui.ShowBuildHud(PiecesDone ? "Il primo arrivato sta spostando la buca…" : "Aspetto che gli altri attacchino i loro pezzi…", "Esc = menu", null);
@@ -847,7 +850,7 @@ public partial class MultiplayerGame : MonoBehaviour
     {
         if (!marker) marker = LevelBuilder.Visual("BuildMarker", PrimitiveType.Cube, Vector3.zero, new Vector3(0.96f, 0.06f, 0.96f), Quaternion.identity, Color.white, transform);
         var p = players[me];
-        var mouse = Mouse.current;
+        var mouse = Pointer.current; // mouse or finger
         var kb = Keyboard.current;
         float dist = 0;
         var ray = mouse != null ? Camera.main.ScreenPointToRay(mouse.position.ReadValue()) : default;
@@ -886,7 +889,7 @@ public partial class MultiplayerGame : MonoBehaviour
         foreach (var rend in marker.GetComponentsInChildren<Renderer>()) rend.sharedMaterial = tint;
 
         bool overUi = EventSystem.current && EventSystem.current.IsPointerOverGameObject();
-        if (ok && !overUi && mouse.leftButton.wasPressedThisFrame)
+        if (ok && !overUi && Tapped(mouse))
             SendBuildMsg(PlacingPocket(p) ? PocketMsg : Place, w => { w.Write(cell.x); w.Write(cell.y); w.Write(hoverRot); });
     }
 
@@ -910,6 +913,9 @@ public partial class MultiplayerGame : MonoBehaviour
             ghostCells.Add(g);
         }
     }
+
+    // a click (mouse), or a finger lifted (it previews while it moves, then places where it is let go)
+    static bool Tapped(Pointer p) => GameUI.TouchMode && p is Touchscreen ? p.press.wasReleasedThisFrame : p.press.wasPressedThisFrame;
 
     // ---------- Esc menu ----------
 

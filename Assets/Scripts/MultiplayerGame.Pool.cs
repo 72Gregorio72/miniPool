@@ -171,7 +171,7 @@ public partial class MultiplayerGame
     // ball in hand on my turn: a see-through cue ball follows the mouse on the felt, left click puts it there
     void HandInput()
     {
-        var mouse = Mouse.current;
+        var mouse = Pointer.current; // mouse or finger
         bool placing = turn == me && ballInHand;
         if (placing != handView) orbit.Top = orbit.wholeTable = handView = placing; // the whole table from above while placing, back after
         bool show = placing && mouse != null;
@@ -195,7 +195,7 @@ public partial class MultiplayerGame
         if (!show) return;
         handGhost.transform.position = q;
         bool overUi = EventSystem.current && EventSystem.current.IsPointerOverGameObject();
-        if (!overUi && mouse.leftButton.wasPressedThisFrame)
+        if (!overUi && Tapped(mouse))
         {
             if (net.IsHost) HostPlaceCue(me, q);
             else net.Send(0, Net.Msg(PlaceCue, w => { w.Write(q.x); w.Write(q.z); }));

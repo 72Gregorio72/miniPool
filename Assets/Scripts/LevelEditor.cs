@@ -38,8 +38,17 @@ public class LevelEditor : MonoBehaviour
     public int angle = 90, floor;
     public int tilt; // track piece: 1 = up, -1 = down (W / S), 0 = flat along its angle
     public int power = (int)PoolPhysics.CannonRange; // cannon brush: landing distance in tiles (W / S, "Gittata")
-    // the angle painted: a cannon also carries its range (LevelBuilder.WithSetting)
-    int PaintAngle => brush == LevelBuilder.Cannon ? LevelBuilder.WithSetting(angle, power) : angle;
+    public int elev; // cannon brush: barrel elevation in degrees, 0 = auto (fixed-height arc) (Shift+W / S, "Alzata")
+    // the angle painted: a cannon also carries its range and elevation (LevelBuilder.WithSetting)
+    int PaintAngle => brush == LevelBuilder.Cannon ? LevelBuilder.WithSetting(angle, LevelBuilder.CannonSetting(power, elev)) : angle;
+
+    /// <summary>The cannon brush's elevation one step up / down: auto (0), then MinCannonTilt..MaxCannonTilt.</summary>
+    public void StepElev(int dir)
+    {
+        elev = elev == 0 ? (dir > 0 ? LevelBuilder.MinCannonTilt : 0) : Mathf.Min(elev + dir * LevelBuilder.CannonTiltStep, LevelBuilder.MaxCannonTilt);
+        if (elev < LevelBuilder.MinCannonTilt) elev = 0;
+        ShowHud();
+    }
 
     /// <summary>The cannon brush's range (tiles), clamped.</summary>
     public void SetPower(int v)
@@ -95,7 +104,52 @@ public class LevelEditor : MonoBehaviour
     // ---------- list of the user's levels ----------
 
     /// <summary>"Crea livelli": the user's levels (new, edit, play, copy, export, delete, paste, import).</summary>
-    public void ShowList() => ui.ShowMyLevels(this);
+    public void ShowList()
+    {
+        Recover();
+        ui.ShowMyLevels(this);
+    }
+
+    // ---------- autosave: a crash or a closed window doesn't lose the edits ----------
+
+    static string AutosavePath => Path.Combine(Application.persistentDataPath, "autosave.txt"); // outside Livelli: not in the list
+    const float AutosaveEvery = 20; // seconds
+    float autosaveAt;
+
+    // while editing: the unsaved level (name on the first line) written aside every AutosaveEvery seconds
+    void Autosave()
+    {
+        if (!dirty || Time.unscaledTime < autosaveAt) return;
+        autosaveAt = Time.unscaledTime + AutosaveEvery;
+        try { File.WriteAllText(AutosavePath, Clean(editName) + "\n" + d.GetText(out _)); }
+        catch (IOException) { } // next time
+    }
+
+    static void DropAutosave()
+    {
+        try { File.Delete(AutosavePath); }
+        catch (IOException) { }
+    }
+
+    // an autosave still there = the editor didn't close properly: it becomes a level of its own in the list
+    void Recover()
+    {
+        if (!File.Exists(AutosavePath)) return;
+        string text;
+        try { text = File.ReadAllText(AutosavePath); }
+        catch (IOException) { return; }
+        int nl = text.IndexOf('\n');
+        if (nl < 0) { DropAutosave(); return; }
+        var name = Unique(Clean(text.Substring(0, nl) + " recuperato"));
+        try
+        {
+            Directory.CreateDirectory(Dir);
+            File.WriteAllText(PathOf(name), text.Substring(nl + 1));
+        }
+        catch (IOException) { return; } // the autosave stays for the next try
+        DropAutosave();
+        ui.Toast($"Modifiche non salvate recuperate: {name}");
+    }
 
     /// <summary>Search on the list (names containing it, any case); "" = all.</summary>
     public string filter = "";
@@ -225,6 +279,7 @@ public class LevelEditor : MonoBehaviour
         levelName = name;
         editName = name ?? Unique("Livello 1");
         dirty = name == null;
+        autosaveAt = Time.unscaledTime + AutosaveEvery;
         undo.Clear();
         redo.Clear();
         d.CancelClip();
@@ -240,6 +295,13 @@ public class LevelEditor : MonoBehaviour
     void Begin()
     {
         enabled = true;
+        swipe = PlayerPrefs.GetInt(SwipeKey, Application.isMobilePlatform ? 0 : 1) == 1;
+        if (Application.isMobilePlatform)
+        {
+            Screen.autorotateToPortrait = false; // the editor is landscape, like Geometry Dash's
+            // shortcut: from portrait it locks to LandscapeLeft (no flip to the other side) until the editor is left
+            if (GameUI.Portrait) Screen.orientation = ScreenOrientation.LandscapeLeft;
+        }
         modal = false;
         rectStart = null;
         stroke = false;
@@ -251,6 +313,7 @@ public class LevelEditor : MonoBehaviour
     void End()
     {
         enabled = false;
+        if (Application.isMobilePlatform) { Screen.autorotateToPortrait = true; Screen.orientation = ScreenOrientation.AutoRotation; }
         if (preview != null) Destroy(preview.root.gameObject);
         preview = null;
         foreach (var g in new[] { grid, box, arrow }) if (g) Destroy(g);
@@ -266,6 +329,7 @@ public class LevelEditor : MonoBehaviour
 
     void Close()
     {
+        DropAutosave(); // saved, or left on purpose
         End();
         game.BackToMenu();
         ShowList();
@@ -382,7 +446,8 @@ public class LevelEditor : MonoBehaviour
             else a = d.angles.GetValueOrDefault(cell, angle);
         }
         if (LevelBuilder.IsOriented(c)) angle = LevelBuilder.DegOf(a);
-        if (c == LevelBuilder.Cannon) power = Mathf.RoundToInt(LevelBuilder.CannonRangeOf(a, null));
+        if (LevelBuilder.Linked(c)) d.link = LevelBuilder.LinkOf(a);
+        if (c == LevelBuilder.Cannon) { power = Mathf.RoundToInt(LevelBuilder.CannonRangeOf(a, null)); elev = LevelBuilder.CannonTiltOf(a); }
         tilt = c == LevelBuilder.TrackUp ? 1 : c == LevelBuilder.TrackDown ? -1 : 0;
         if (tilt != 0) c = LevelBuilder.Track;
         PickBrush(c);
@@ -458,6 +523,7 @@ public class LevelEditor : MonoBehaviour
         if (preview != null) CueController.AimPreview(preview, v);
     }
     bool aimDrag; // reset when the mouse button goes up
+    bool hudTouch; // GameUI.TouchMode the HUD was last built for
 
     public void SetTheme(int v) { Record(); d.theme = (v % Worlds.Themes.Length + Worlds.Themes.Length) % Worlds.Themes.Length; Changed(); }
 
@@ -523,6 +589,7 @@ public class LevelEditor : MonoBehaviour
         }
         levelName = editName = name;
         dirty = false;
+        DropAutosave();
         ui.Toast("Livello salvato");
         if (enabled && !modal) ShowHud();
         return true;
@@ -708,34 +775,149 @@ public class LevelEditor : MonoBehaviour
 
     void Update()
     {
-        var kb = Keyboard.current;
+        Autosave();
+        var kb = Keyboard.current; // null on a phone without keyboard
         var mouse = Mouse.current;
-        if (kb == null || mouse == null) return;
+        bool touch = GameUI.TouchMode && Touchscreen.current != null;
+        if (!touch && mouse == null) return;
         if (modal)
         {
-            if (kb.escapeKey.wasPressedThisFrame) ShowHud();
+            if (kb != null && kb.escapeKey.wasPressedThisFrame) ShowHud();
             HideHover();
             return;
         }
-        if (aimDrag && !mouse.leftButton.isPressed) { aimDrag = false; ShowHud(); } // the slider's drag ended: the name gets its "*"
-        Keys(kb);
+        bool held = touch ? Touchscreen.current.primaryTouch.press.isPressed : mouse.leftButton.isPressed;
+        if (aimDrag && !held) { aimDrag = false; ShowHud(); } // the slider's drag ended: the name gets its "*"
+        if (hudTouch != GameUI.TouchMode) { hudTouch = GameUI.TouchMode; ShowHud(); } // finger <-> mouse: the camera buttons come / go
+        if (kb != null) Keys(kb);
         if (!enabled) return; // a key left the editor (playtest, exit)
-        bool overUi = EventSystem.current && EventSystem.current.IsPointerOverGameObject();
-        CameraInput(kb, mouse, overUi);
-        var ray = mouseRay = Camera.main.ScreenPointToRay(mouse.position.ReadValue());
-        float dist = 0;
-        hit = !overUi && new Plane(Vector3.up, Vector3.up * FloorY).Raycast(ray, out dist);
-        if (hit)
-        {
-            var p = ray.GetPoint(dist);
-            cell = new Vector2Int(Mathf.RoundToInt(p.x), Mathf.RoundToInt(p.z));
-            sub = new Vector2Int(Mathf.RoundToInt(p.x * LevelBuilder.Sub), Mathf.RoundToInt(p.z * LevelBuilder.Sub));
-        }
-        bool ctrl = kb.ctrlKey.isPressed;
+        bool ctrl = kb != null && kb.ctrlKey.isPressed, shift = kb != null && kb.shiftKey.isPressed;
         erase = !IsToolBrush && (ctrl || brush == ' ');
-        MouseInput(mouse, kb.shiftKey.isPressed);
+        if (touch) TouchInput(Touchscreen.current);
+        else
+        {
+            bool overUi = EventSystem.current && EventSystem.current.IsPointerOverGameObject();
+            CameraInput(kb, mouse, overUi);
+            var pos = mouse.position.ReadValue();
+            Aim(pos, !overUi);
+            var left = mouse.leftButton;
+            if (left.wasPressedThisFrame && !overUi) dragFrom = pos;
+            if (kb == null || !kb.altKey.isPressed) // Alt + left = orbit
+                PointerInput(left.wasPressedThisFrame && !overUi, left.isPressed, left.wasReleasedThisFrame, pos, mouse.delta.ReadValue(), shift);
+        }
+        PlaceCamera();
         ShowHover();
         Grid();
+    }
+
+    // the cell / sub cell under a screen point on the current floor (hit = false off the table plane or over a button)
+    void Aim(Vector2 screen, bool can)
+    {
+        var ray = mouseRay = Camera.main.ScreenPointToRay(screen);
+        float dist = 0;
+        hit = can && new Plane(Vector3.up, Vector3.up * FloorY).Raycast(ray, out dist);
+        if (!hit) return;
+        var p = ray.GetPoint(dist);
+        cell = new Vector2Int(Mathf.RoundToInt(p.x), Mathf.RoundToInt(p.z));
+        sub = new Vector2Int(Mathf.RoundToInt(p.x * LevelBuilder.Sub), Mathf.RoundToInt(p.z * LevelBuilder.Sub));
+    }
+
+    // ---------- swipe / tap (Geometry Dash) ----------
+
+    /// <summary>Swipe on: dragging paints. Off: dragging moves the view and a tap paints one cell.</summary>
+    public bool swipe;
+    const string SwipeKey = "MiniPool.swipe";
+    public void ToggleSwipe() { swipe = !swipe; PlayerPrefs.SetInt(SwipeKey, swipe ? 1 : 0); ShowHud(); }
+    Vector2 dragFrom;
+    bool panning, painting; // this gesture moves the view / paints (decided when it starts)
+    const float TapSlop = 18; // pixels a tap may wander before it is a drag
+
+    // one pointer (left mouse or one finger): Swipe on (or Shift for the rectangle, or placing "Da qui") = drag paints;
+    // off = a drag pans the table under the pointer, a press released without moving is a click
+    void PointerInput(bool down, bool held, bool up, Vector2 pos, Vector2 delta, bool shift)
+    {
+        if (down) { painting = swipe || shift || placingStart; panning = false; }
+        if (painting) { PaintInput(down, held, up, shift); if (up) painting = false; return; }
+        if (held && !down && !panning && (pos - dragFrom).sqrMagnitude > TapSlop * TapSlop) panning = true;
+        if (panning) { hit = false; if (held) Pan(pos - delta, pos); }
+        if (up && !panning && hit) PaintInput(true, false, true, shift);
+        if (up) panning = false;
+    }
+
+    // the table point under `from` moves under `to`
+    void Pan(Vector2 from, Vector2 to)
+    {
+        var plane = new Plane(Vector3.up, Vector3.up * FloorY);
+        var cam = Camera.main;
+        Ray a = cam.ScreenPointToRay(from), b = cam.ScreenPointToRay(to);
+        if (plane.Raycast(a, out float da) && plane.Raycast(b, out float db)) focus += a.GetPoint(da) - b.GetPoint(db);
+    }
+
+    readonly Dictionary<int, bool> fingerOnUi = new();
+    bool pinched; // two fingers were down in this gesture: lifting them never paints
+    enum Two { Undecided, Move, Turn }
+    Two two; // what this two-finger gesture does, locked once the fingers moved a bit: slide together = move, pinch / twist = zoom + turn
+    float twoMove, twoTurn; // pixels each way so far, before the lock
+    const float TwoLock = 24;
+
+    // fingers that went down on the table: one = PointerInput, two = drag the table and pinch the zoom
+    void TouchInput(Touchscreen ts)
+    {
+        Vector2 a = default, b = default, da = default, db = default;
+        int n = 0;
+        bool down = false, up = false;
+        foreach (var t in ts.touches)
+        {
+            int id = t.touchId.ReadValue();
+            if (t.press.wasPressedThisFrame) fingerOnUi[id] = EventSystem.current && EventSystem.current.IsPointerOverGameObject(id);
+            if (!fingerOnUi.TryGetValue(id, out bool onUi) || onUi) continue;
+            if (t.press.wasReleasedThisFrame) { up = true; if (n == 0) a = t.position.ReadValue(); }
+            if (!t.press.isPressed) continue;
+            if (t.press.wasPressedThisFrame) down = true;
+            if (n == 0) { a = t.position.ReadValue(); da = t.delta.ReadValue(); }
+            else if (n == 1) { b = t.position.ReadValue(); db = t.delta.ReadValue(); }
+            n++;
+        }
+        if (n >= 2)
+        {
+            if (!pinched && (painting || stroke)) PaintInput(false, false, true, false); // the second finger ends the stroke
+            if (!pinched) { two = Two.Undecided; twoMove = twoTurn = 0; }
+            pinched = true;
+            painting = panning = false;
+            hit = false;
+            Vector2 was = (a - da) - (b - db), now = a - b;
+            float twist = was.sqrMagnitude > 1 && now.sqrMagnitude > 1 ? Vector2.SignedAngle(was, now) : 0;
+            if (two == Two.Undecided)
+            {
+                twoMove += ((da + db) / 2).magnitude;
+                twoTurn += Mathf.Abs(now.magnitude - was.magnitude) + Mathf.Abs(twist) * Mathf.Deg2Rad * now.magnitude / 2; // spread + arc the fingers draw
+                if (Mathf.Max(twoMove, twoTurn) > TwoLock) two = twoMove > twoTurn ? Two.Move : Two.Turn;
+            }
+            if (two == Two.Move) Pan((a - da + b - db) / 2, (a + b) / 2);
+            else if (two == Two.Turn)
+            {
+                if (was.magnitude > 1 && now.magnitude > 1) distance = Mathf.Clamp(distance * was.magnitude / now.magnitude, 3, 80);
+                yaw += twist; // the table turns with the fingers
+            }
+            return;
+        }
+        if (pinched) { hit = false; if (n == 0) pinched = false; return; }
+        if (n == 0 && !up) { hit = false; return; } // no finger: no hover box on a phone
+        if (down) dragFrom = a;
+        Aim(a, true);
+        PointerInput(down, n == 1, up && n == 0, a, da, false);
+        if (n == 0) hit = false;
+    }
+
+    /// <summary>Camera buttons (Geometry Dash's zoom on the left).</summary>
+    public void Zoom(int dir) => distance = Mathf.Clamp(distance * Mathf.Pow(0.8f, dir), 3, 80);
+    public void TopView() => pitch = pitch > 85 ? 55 : 89.9f;
+    /// <summary>The orbit knob dragged by <paramref name="delta"/> pixels: sideways turns, up / down tilts (a screen height = 3/4 turn).</summary>
+    public void Orbit(Vector2 delta)
+    {
+        var d = delta * (270f / Screen.height) * GameManager.Sensitivity;
+        yaw += d.x;
+        pitch = Mathf.Clamp(pitch - d.y, 15, 89.9f);
     }
 
     void Keys(Keyboard kb)
@@ -758,14 +940,19 @@ public class LevelEditor : MonoBehaviour
             tilt = Mathf.Clamp(tilt + (kb.wKey.wasPressedThisFrame ? 1 : -1), -1, 1);
             ShowHud();
         }
-        if (brush == LevelBuilder.Cannon && !ctrl && (kb.wKey.wasPressedThisFrame || kb.sKey.wasPressedThisFrame)) SetPower(power + (kb.wKey.wasPressedThisFrame ? 1 : -1));
+        if (brush == LevelBuilder.Cannon && !ctrl && (kb.wKey.wasPressedThisFrame || kb.sKey.wasPressedThisFrame))
+        {
+            int dir = kb.wKey.wasPressedThisFrame ? 1 : -1;
+            if (shift) StepElev(dir); else SetPower(power + dir);
+        }
+        if (LevelBuilder.Linked(brush) && !ctrl && (kb.wKey.wasPressedThisFrame || kb.sKey.wasPressedThisFrame)) StepLink(kb.wKey.wasPressedThisFrame ? 1 : -1);
         if (kb.pKey.wasPressedThisFrame) Pick();
         if (kb.fKey.wasPressedThisFrame && !ctrl) ToggleFill();
         if (kb.xKey.wasPressedThisFrame && TurningClip) Mirror();
         if (kb.gKey.wasPressedThisFrame && grid) grid.SetActive(showGrid = !showGrid);
         if (kb.pageUpKey.wasPressedThisFrame) ChangeFloor(1);
         if (kb.pageDownKey.wasPressedThisFrame) ChangeFloor(-1);
-        if (kb.tKey.wasPressedThisFrame) pitch = pitch > 85 ? 55 : 89.9f;
+        if (kb.tKey.wasPressedThisFrame) TopView();
         if (kb.homeKey.wasPressedThisFrame) Frame();
         if (kb.escapeKey.wasPressedThisFrame)
         {
@@ -778,11 +965,12 @@ public class LevelEditor : MonoBehaviour
 
     void CameraInput(Keyboard kb, Mouse mouse, bool overUi)
     {
+        bool alt = kb != null && kb.altKey.isPressed;
         var delta = mouse.delta.ReadValue();
         float k = distance * 0.0016f * GameManager.Sensitivity;
         var flatRot = Quaternion.Euler(0, yaw, 0);
         if (mouse.rightButton.isPressed) focus -= flatRot * new Vector3(delta.x, 0, delta.y) * k; // drag the table
-        if (mouse.middleButton.isPressed || (kb.altKey.isPressed && mouse.leftButton.isPressed))
+        if (mouse.middleButton.isPressed || (alt && mouse.leftButton.isPressed))
         {
             yaw += delta.x * 0.25f * GameManager.Sensitivity;
             pitch = Mathf.Clamp(pitch - delta.y * 0.25f * GameManager.Sensitivity, 15, 89.9f);
@@ -792,18 +980,22 @@ public class LevelEditor : MonoBehaviour
             float scroll = mouse.scroll.ReadValue().y;
             if (scroll != 0) distance = Mathf.Clamp(distance * Mathf.Pow(0.9f, Mathf.Sign(scroll)), 3, 80);
         }
-        if (!kb.ctrlKey.isPressed)
+        if (kb != null && !kb.ctrlKey.isPressed)
         {
             var move = new Vector3((kb.dKey.isPressed || kb.rightArrowKey.isPressed ? 1 : 0) - (kb.aKey.isPressed || kb.leftArrowKey.isPressed ? 1 : 0), 0,
                 (kb.wKey.isPressed && !WsBrush || kb.upArrowKey.isPressed ? 1 : 0) - (kb.sKey.isPressed && !WsBrush || kb.downArrowKey.isPressed ? 1 : 0)); // W / S tilt a track piece, set a cannon's range
             focus += flatRot * move * (distance * 0.8f * Time.unscaledDeltaTime);
         }
+    }
+
+    void PlaceCamera()
+    {
         var rot = Quaternion.Euler(pitch, yaw, 0);
         Camera.main.transform.SetPositionAndRotation(focus - rot * Vector3.forward * distance, rot);
     }
 
     // the whole level in view, from the near side
-    void Frame()
+    public void Frame()
     {
         yaw = 0;
         pitch = 55;
@@ -814,16 +1006,15 @@ public class LevelEditor : MonoBehaviour
         distance = Mathf.Clamp(Mathf.Max(x1 - x0, (z1 - z0) * 1.6f) * 0.9f + 6, 6, 80);
     }
 
-    void MouseInput(Mouse mouse, bool shift)
+    // a press / hold / release that paints (mouse with Swipe on, or a tap)
+    void PaintInput(bool pressed, bool held, bool released, bool shift)
     {
-        var left = mouse.leftButton;
-        if (Keyboard.current.altKey.isPressed) return; // Alt + left = orbit
         if (placingStart)
         {
-            if (left.wasPressedThisFrame && hit) PlaytestFrom(sub);
+            if (pressed && hit) PlaytestFrom(sub);
             return;
         }
-        if (left.wasPressedThisFrame && hit)
+        if (pressed && hit)
         {
             shiftPick = shift;
             if (IsToolBrush)
@@ -850,8 +1041,8 @@ public class LevelEditor : MonoBehaviour
                 else Paint();
             }
         }
-        else if (left.isPressed && stroke && !rectStart.HasValue && hit) Paint();
-        if (left.wasReleasedThisFrame)
+        else if (held && stroke && !rectStart.HasValue && hit) Paint();
+        if (released)
         {
             if (shiftPick && rectStart == cell && PickAnyFloor()) { rectStart = null; stroke = false; shiftPick = false; ShowHud(); return; }
             shiftPick = false;
@@ -883,7 +1074,14 @@ public class LevelEditor : MonoBehaviour
         Pop();
     }
 
-    bool WsBrush => brush is LevelBuilder.Track or LevelBuilder.Cannon;
+    bool WsBrush => brush is LevelBuilder.Track or LevelBuilder.Cannon || LevelBuilder.Linked(brush);
+
+    /// <summary>The gate / button brush's color one step on (auto, red, blue, ...).</summary>
+    public void StepLink(int dir)
+    {
+        d.StepLink(dir);
+        ShowHud();
+    }
 
     bool Filling => fill && !IsObjectBrush && !IsToolBrush && !rectStart.HasValue;
 
@@ -1046,7 +1244,7 @@ public class LevelEditor : MonoBehaviour
     }
 
     /// <summary>The angle the brush really uses: ramps, platforms, diagonal rails, fans, tracks and saws only turn by 90°.</summary>
-    public int SnappedAngle => brush is LevelBuilder.Ramp or LevelBuilder.PlatformTile or LevelBuilder.DiagRail or LevelBuilder.WindFan or LevelBuilder.Track or LevelBuilder.Saw
+    public int SnappedAngle => brush is LevelBuilder.Ramp or LevelBuilder.PlatformTile or LevelBuilder.DiagRail or LevelBuilder.DiagFelt or LevelBuilder.WindFan or LevelBuilder.Track or LevelBuilder.Saw
         ? (Mathf.RoundToInt(angle / 90f) * 90 % 360 + 360) % 360 : angle;
 
     // ---------- brush icons ----------

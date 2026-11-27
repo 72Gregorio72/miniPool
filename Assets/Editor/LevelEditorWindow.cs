@@ -57,8 +57,9 @@ public class LevelEditorWindow : EditorWindow
     [SerializeField] char brush = '#';
     [SerializeField] int boostAngle = 90;
     [SerializeField] int cannonRange = (int)PoolPhysics.CannonRange; // cannon brush: landing distance in tiles (W / S)
-    // the angle painted: a cannon also carries its range (LevelBuilder.WithSetting)
-    int PaintAngle => brush == LevelBuilder.Cannon ? LevelBuilder.WithSetting(boostAngle, cannonRange) : boostAngle;
+    [SerializeField] int cannonTilt; // cannon brush: barrel elevation in degrees, 0 = auto (fixed-height arc) (Shift+W / S)
+    // the angle painted: a cannon also carries its range and elevation (LevelBuilder.WithSetting)
+    int PaintAngle => brush == LevelBuilder.Cannon ? LevelBuilder.WithSetting(boostAngle, LevelBuilder.CannonSetting(cannonRange, cannonTilt)) : boostAngle;
     int tilt; // track piece: 1 = up, -1 = down (W / S), 0 = flat
 
     // what gets painted: the track brush tilted up / down is a vertical piece
@@ -218,10 +219,14 @@ public class LevelEditorWindow : EditorWindow
             SceneView.RepaintAll();
             return true;
         }
-        if (e.type == EventType.KeyDown && (e.keyCode == KeyCode.W || e.keyCode == KeyCode.S) && brush is LevelBuilder.Track or LevelBuilder.Cannon && !e.control)
+        if (e.type == EventType.KeyDown && (e.keyCode == KeyCode.W || e.keyCode == KeyCode.S) && (brush is LevelBuilder.Track or LevelBuilder.Cannon || LevelBuilder.Linked(brush)) && !e.control)
         {
             int dir = e.keyCode == KeyCode.W ? 1 : -1;
-            if (brush == LevelBuilder.Cannon) cannonRange = Mathf.Clamp(cannonRange + dir, LevelBuilder.MinCannonRange, LevelBuilder.MaxCannonRange);
+            if (LevelBuilder.Linked(brush)) d.StepLink(dir);
+            else if (brush == LevelBuilder.Cannon && e.shift)
+                cannonTilt = cannonTilt == 0 ? (dir > 0 ? LevelBuilder.MinCannonTilt : 0)
+                    : cannonTilt + dir * LevelBuilder.CannonTiltStep < LevelBuilder.MinCannonTilt ? 0 : Mathf.Min(cannonTilt + dir * LevelBuilder.CannonTiltStep, LevelBuilder.MaxCannonTilt);
+            else if (brush == LevelBuilder.Cannon) cannonRange = Mathf.Clamp(cannonRange + dir, LevelBuilder.MinCannonRange, LevelBuilder.MaxCannonRange);
             else tilt = Mathf.Clamp(tilt + dir, -1, 1);
             e.Use();
             if (hovering) ShowHover(true);
@@ -249,7 +254,8 @@ public class LevelEditorWindow : EditorWindow
         using (new EditorGUILayout.HorizontalScope())
         {
             int sel = EditingPiece ? -1 : System.Array.IndexOf(indices, level);
-            int pick = EditorGUILayout.Popup(sel, indices.Select(i => $"level{i:00}").ToArray());
+            int pick = EditorGUILayout.Popup(sel, indices.Select(i =>
+                $"Mondo {Worlds.WorldOf(i) + 1} {Worlds.ThemeOf(Worlds.WorldOf(i)).name}/Livello {Worlds.BallOf(i)}").ToArray());
             if (pick != sel && pick >= 0 && ConfirmDiscard()) Load(indices[pick]);
             if (GUILayout.Button("Nuovo") && ConfirmDiscard())
             {
@@ -335,11 +341,20 @@ public class LevelEditorWindow : EditorWindow
                 foreach (var b in brushes.Skip(i).Take(perRow)) BrushButton(b);
         if (brush == LevelBuilder.Track && tilt != 0) EditorGUILayout.LabelField(tilt > 0 ? "Estensore: su (W / S)" : "Estensore: giù (W / S)", EditorStyles.miniLabel);
         else if (LevelBuilder.IsOriented(brush)) EditorGUILayout.LabelField($"Rotazione: {boostAngle}°" +
-            (brush is LevelBuilder.Ramp or LevelBuilder.PlatformTile or LevelBuilder.DiagRail ? $" (usa {(Mathf.RoundToInt(boostAngle / 90f) * 90 % 360 + 360) % 360}°: solo multipli di 90)" : ""), EditorStyles.miniLabel);
+            (brush is LevelBuilder.Ramp or LevelBuilder.PlatformTile or LevelBuilder.DiagRail or LevelBuilder.DiagFelt ? $" (usa {(Mathf.RoundToInt(boostAngle / 90f) * 90 % 360 + 360) % 360}°: solo multipli di 90)" : ""), EditorStyles.miniLabel);
         if (brush == LevelBuilder.Cannon)
         {
-            int r = EditorGUILayout.IntSlider(new GUIContent("Gittata cannone (W / S)", "Tile dal centro del cannone a dove atterra la palla (la X rossa nella Scene view)"), cannonRange, LevelBuilder.MinCannonRange, LevelBuilder.MaxCannonRange);
-            if (r != cannonRange) { cannonRange = r; if (hovering) ShowHover(true); SceneView.RepaintAll(); }
+            int r = EditorGUILayout.IntSlider(new GUIContent("Gittata cannone (W / S)", "Tile dal centro del cannone a dove atterra la palla (fine dell'arco tratteggiato nella Scene view)"), cannonRange, LevelBuilder.MinCannonRange, LevelBuilder.MaxCannonRange);
+            // 0 = auto (arco ad altezza fissa, come i livelli vecchi), poi MinCannonTilt..MaxCannonTilt
+            int t = EditorGUILayout.IntSlider(new GUIContent("Alzata cannone (Shift+W / S)", "Gradi della canna sopra il piano; 0 = auto (arco ad altezza fissa)"), cannonTilt, 0, LevelBuilder.MaxCannonTilt);
+            t = t == 0 ? 0 : Mathf.Max(LevelBuilder.MinCannonTilt, Mathf.RoundToInt(t / (float)LevelBuilder.CannonTiltStep) * LevelBuilder.CannonTiltStep);
+            if (r != cannonRange || t != cannonTilt) { cannonRange = r; cannonTilt = t; if (hovering) ShowHover(true); SceneView.RepaintAll(); }
+        }
+        if (LevelBuilder.Linked(brush))
+        {
+            int l = EditorGUILayout.Popup(new GUIContent("Colore (W / S)", "Un pulsante abbassa tutti i cancelli del suo colore; auto = il primo colore libero"),
+                d.link + 1, new[] { "auto" }.Concat(LevelBuilder.LinkNames).ToArray()) - 1;
+            if (l != d.link) { d.link = l; if (hovering) ShowHover(true); SceneView.RepaintAll(); }
         }
         floor = EditorGUILayout.IntSlider("Piano (PagSu / PagGiù)", floor, 0, MaxFloor);
 

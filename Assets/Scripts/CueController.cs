@@ -1,4 +1,5 @@
 using UnityEngine;
+using UnityEngine.EventSystems;
 using UnityEngine.InputSystem;
 
 // Aim = camera direction (OrbitCamera). Hold right mouse and pull the mouse back (down) to load power, release to shoot,
@@ -51,6 +52,9 @@ public class CueController : MonoBehaviour
 
     void OnDisable()
     {
+        GameUI.TouchPower = null;
+        GameUI.TouchFire = false;
+        GameUI.BallFinger = -1;
         pulling = false;
         power = 0;
         Show(false);
@@ -75,7 +79,7 @@ public class CueController : MonoBehaviour
         return lr;
     }
 
-    // re-runs the shot ahead when the aim, power, tip or elevation changed (at most 20 times a second: it's a full simulation)
+    // re-runs the shot ahead when the aim, power, tip or elevation changed (at most 10 times a second: it's a full simulation)
     void UpdateGuide(Vector3 dir)
     {
         if (!cueLine)
@@ -88,9 +92,9 @@ public class CueController : MonoBehaviour
         // not pulling yet: show a medium shot, so spin and massé curves already read
         float speed = Mathf.Pow(pulling ? Mathf.Max(power, 0.05f) : 0.6f, 2) * maxSpeed;
         var key = (dir, speed, tip, elevation, cue.transform.position);
-        if (key == guideKey || Time.time - guideAt < 0.05f) return;
+        if (key == guideKey || Time.unscaledTime - guideAt < 0.1f) return;
         guideKey = key;
-        guideAt = Time.time;
+        guideAt = Time.unscaledTime;
         PoolPhysics.Predict(level, cue, dir, speed, tip, elevation, cuePath, hitPath);
         cueLine.positionCount = cuePath.Count;
         cueLine.SetPositions(cuePath.ToArray());
@@ -107,8 +111,20 @@ public class CueController : MonoBehaviour
         if (orbit.Free) { pulling = false; power = 0; Show(false); return; }
 
         if (kb != null && kb.escapeKey.wasPressedThisFrame) { pulling = false; power = 0; }
-        if (kb != null)
-            elevation = Mathf.Clamp(elevation + ((kb.wKey.isPressed ? 1 : 0) - (kb.sKey.isPressed ? 1 : 0)) * 40 * Time.deltaTime, PoolPhysics.MinElevation, PoolPhysics.MaxElevation);
+        int up = (Keys.Held(Keys.Act.CueUp) ? 1 : 0) - (Keys.Held(Keys.Act.CueDown) ? 1 : 0) + GameUI.TouchElev;
+        elevation = Mathf.Clamp(elevation + up * 40 * Time.deltaTime, PoolPhysics.MinElevation, PoolPhysics.MaxElevation);
+
+        // touch (GameUI.Touch): the power bar pulled down, let go = shot; a finger on the HUD ball = the tip spot
+        if (GameUI.TouchTip is { } t) tip = t;
+        if (GameUI.TouchPower is { } p) { pulling = true; power = p; }
+        if (BallDrag()) return;
+        if (GameUI.TouchFire)
+        {
+            GameUI.TouchFire = false;
+            pulling = false;
+            if (power > 0.01f) { Fire(); return; }
+            power = 0;
+        }
 
         if (mouse != null)
         {
@@ -122,23 +138,64 @@ public class CueController : MonoBehaviour
             if (pulling && mouse.rightButton.wasReleasedThisFrame)
             {
                 pulling = false;
-                if (power > 0.01f)
-                {
-                    Sfx.Play(Sfx.Kind.Cue, power * power); // same curve as the shot speed
-                    // squared curve: fine control on soft shots, still a full-power break
-                    if (shoot != null) shoot(orbit.AimDirection, power * power * maxSpeed, tip, elevation);
-                    else PoolPhysics.Shoot(cue, orbit.AimDirection, power * power * maxSpeed, tip.x, tip.y, elevation);
-                    power = 0;
-                    tip = Vector2.zero;
-                    onShot?.Invoke();
-                    return;
-                }
+                if (power > 0.01f) { Fire(); return; }
             }
         }
 
         Show(true); // after the input: the HUD shows this frame's tip and power
         Pose(stick, cue.transform.position, orbit.AimDirection, tip, elevation, power);
         if (guide) UpdateGuide(orbit.AimDirection);
+    }
+
+    float ballDragY; // screen y where the finger went down on the cue ball
+
+    // touch: a finger that goes down on the cue ball (on screen) and is dragged down pulls the cue back, lifting it shoots;
+    // back up to where it started = no shot. That finger doesn't turn the camera (OrbitCamera skips GameUI.BallFinger).
+    // true = it fired this frame
+    bool BallDrag()
+    {
+        var ts = Touchscreen.current;
+        if (ts == null) return false;
+        var cam = Camera.main;
+        bool held = false;
+        foreach (var t in ts.touches)
+        {
+            int id = t.touchId.ReadValue();
+            var at = t.position.ReadValue();
+            if (GameUI.BallFinger < 0 && t.press.wasPressedThisFrame && !(EventSystem.current && EventSystem.current.IsPointerOverGameObject(id)))
+            {
+                var c = cam.WorldToScreenPoint(cue.transform.position);
+                float r = (cam.WorldToScreenPoint(cue.transform.position + cam.transform.right * Ball.Radius) - c).magnitude;
+                if (c.z > 0 && Vector2.Distance(at, c) < Mathf.Max(r * 2.5f, Mathf.Min(Screen.width, Screen.height) * 0.06f)) // a fat finger on a small ball
+                {
+                    GameUI.BallFinger = id;
+                    ballDragY = at.y;
+                    pulling = true;
+                    power = 0;
+                }
+            }
+            if (id != GameUI.BallFinger || !t.press.isPressed) continue;
+            held = true;
+            power = Mathf.Clamp01((ballDragY - at.y) / (Mathf.Min(Screen.width, Screen.height) * 0.4f));
+        }
+        if (GameUI.BallFinger < 0 || held) return false;
+        // lifted (its touch slot ended or went to another finger): shoot with the last pull
+        GameUI.BallFinger = -1;
+        pulling = false;
+        if (power > 0.01f) { Fire(); return true; }
+        power = 0;
+        return false;
+    }
+
+    void Fire()
+    {
+        Sfx.Play(Sfx.Kind.Cue, power * power); // same curve as the shot speed
+        // squared curve: fine control on soft shots, still a full-power break
+        if (shoot != null) shoot(orbit.AimDirection, power * power * maxSpeed, tip, elevation);
+        else PoolPhysics.Shoot(cue, orbit.AimDirection, power * power * maxSpeed, tip.x, tip.y, elevation);
+        power = 0;
+        tip = Vector2.zero;
+        onShot?.Invoke();
     }
 
     /// <summary>Level editors: a cue on the cue ball at the level's start aim (made once, posed again on each call). Nothing without a cue ball.</summary>

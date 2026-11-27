@@ -15,7 +15,7 @@ using UnityEngine;
 // Look: one prefab per module in Resources/Modules (editable in Unity); without it, the procedural look below.
 public static partial class LevelBuilder
 {
-    public const string ModuleChars = "X><^VJSTYIMWKGLQNZ_=@%!&}{~()"; // floor modules (felt under them)
+    public const string ModuleChars = "X><^VJSTYIMWKGLQNZ_=@%!&}{~();$"; // floor modules (felt under them)
     public const char Block = 'P', Ramp = 'S', PortalBlue = 'T', PortalOrange = 'Y', PlatformTile = 'H', Gate = 'G', TimedWall = 'L';
     public const char Bridge = '_', WindFan = 'U', Track = '=', Saw = '@', TimedWallInv = '%', TimedSpikes = '!', TimedSpikesInv = '&', TrackUp = '}', TrackDown = '{';
     public const char Vortex = '~', VortexCcw = ')', Cannon = '('; // ) = vortex turning the other way (same prefab, mirrored)
@@ -24,13 +24,14 @@ public static partial class LevelBuilder
     public static bool IsTrack(char c) => c is Track or TrackUp or TrackDown;
     public const int BridgeClearance = 2; // old files: floors between a bridge's deck and the felt under it (ReadFloors)
     public const char DiagRail = '/'; // diagonal rail: rail half toward its angle + 45° (a rail, not a floor module)
+    public const char DiagFelt = '\\'; // diagonal felt: felt half toward its angle + 45°, the other half empty (the ball falls there)
     public const float BlockHeight = 1f, BumperRadius = 0.3f, BumperHeight = 0.5f;
     public const float SawRadius = 0.35f, SawBladeHeight = 0.12f; // blade center above the felt (most of it sticks out)
 
     // booster chars; without an angle line in the file they point 0/90/180/270 degrees (clockwise from the far side, +z)
     public const string BoostChars = "^>V<";
     // tiles with an angle (file angle lines, R/Q in the editor); ramps, platforms and diagonal rails only use multiples of 90
-    public const string OrientedChars = BoostChars + "STYNH/U=@(";
+    public const string OrientedChars = BoostChars + "STYNH/U=@(\\";
 
     // prefab name per module (Resources/Modules/<name>.prefab, made by MiniPool > Crea prefab moduli).
     // Pivot = the tile's felt point; the prefab is turned to the tile's angle. Physics stays in code (Module, PoolPhysics).
@@ -47,7 +48,7 @@ public static partial class LevelBuilder
     public static Vector3 AngleDir(float deg) => Quaternion.Euler(0, deg, 0) * Vector3.forward;
 
     // A tile's angle int also carries one setting: degrees (0..359) + 360 × setting. In the file: "> x z <deg> <setting>".
-    // Cannon: range in tiles (0 = its prefab's). Gate / button: color link (0 = red), a button lowers the gates of its color.
+    // Cannon: range in tiles (0 = its prefab's) + 100 × elevation in degrees (0 = the fixed-height arc, CannonSetting). Gate / button: color link (0 = red), a button lowers the gates of its color.
     public static int DegOf(int a) => (a % 360 + 360) % 360;
     public static int SettingOf(float a) => Mathf.Max(0, Mathf.FloorToInt(a / 360f + 1e-4f));
     public static int WithSetting(int a, int setting) => DegOf(a) + 360 * Mathf.Max(0, setting);
@@ -60,9 +61,13 @@ public static partial class LevelBuilder
     public static readonly Color[] LinkColors = { new(0.95f, 0.2f, 0.22f), new(0.2f, 0.45f, 0.95f), new(0.98f, 0.82f, 0.15f), new(1f, 0.5f, 0.1f), new(0.2f, 0.85f, 0.95f), new(1f, 0.45f, 0.75f), new(0.95f, 0.95f, 0.95f) };
     public static readonly string[] LinkNames = { "rosso", "blu", "giallo", "arancione", "azzurro", "rosa", "bianco" };
     public static int LinkOf(float a) => Mathf.Min(SettingOf(a), LinkColors.Length - 1);
-    public const int MinCannonRange = 1, MaxCannonRange = 12;
+    public const int MinCannonRange = 1, MaxCannonRange = 12, MinCannonTilt = 15, MaxCannonTilt = 75, CannonTiltStep = 5;
+    /// <summary>A cannon's setting: range (tiles) and barrel elevation (degrees, 0 = fixed-height arc).</summary>
+    public static int CannonSetting(int range, int tilt) => range + 100 * tilt;
     /// <summary>Where a cannon's ball lands: tiles from its center along its angle (setting, else the prefab's / CannonRange).</summary>
-    public static float CannonRangeOf(float a, CannonModule set) => SettingOf(a) > 0 ? SettingOf(a) : set ? set.range : PoolPhysics.CannonRange;
+    public static float CannonRangeOf(float a, CannonModule set) => SettingOf(a) % 100 > 0 ? SettingOf(a) % 100 : set ? set.range : PoolPhysics.CannonRange;
+    /// <summary>A cannon's barrel elevation in degrees (0 = not set: fixed-height arc out of a PoolPhysics.CannonElevation barrel).</summary>
+    public static int CannonTiltOf(float a) => SettingOf(a) / 100;
 
     // a wall whose height PoolPhysics changes: gates (down while a button is pressed) and timed walls
     public class Mover
@@ -150,7 +155,7 @@ public static partial class LevelBuilder
         public readonly List<char> riders = new(); // spikes / sand / ice piled on a platform, carried with it
     }
 
-    /// <summary>Editors only (never in a game): a white X where each cannon's ball lands, on the cannon's floor.</summary>
+    /// <summary>Editors only (never in a game): each cannon's arc as white dashes, from the muzzle to where the ball lands on the cannon's floor.</summary>
     public static void CannonMarks(Level lv)
     {
         foreach (var sheet in lv.sheets ?? new List<Level> { lv })
@@ -160,9 +165,21 @@ public static partial class LevelBuilder
             foreach (var (angle, go) in guns)
             {
                 if (!go) continue;
-                var at = go.transform.position + AngleDir(angle) * CannonRangeOf(angle, go.GetComponent<CannonModule>()) + Vector3.up * 0.03f;
-                foreach (int s in new[] { -45, 45 })
-                    Visual("CannonMark", PrimitiveType.Cube, at, new Vector3(0.7f, 0.02f, 0.12f), Quaternion.Euler(0, angle + s, 0), Color.white, lv.root); // white: readable on every world's felt
+                var (muzzle, v, _) = PoolPhysics.CannonShot(angle, go.GetComponent<CannonModule>());
+                var p = go.transform.position + muzzle;
+                float landY = go.transform.position.y + Ball.Radius, dt = 0.004f;
+                var path = new List<Vector3> { p };
+                for (int n = 0; n < 5000 && (p.y > landY || v.y > 0); n++) { p += v * dt; v.y -= PoolPhysics.G * dt; path.Add(p); }
+                // a dash 0.22 long every 0.4 along the arc
+                float walked = 0;
+                for (int i = 1; i < path.Count; i++)
+                {
+                    var seg = path[i] - path[i - 1];
+                    float before = walked;
+                    walked += seg.magnitude;
+                    if (Mathf.Floor(before / 0.4f) != Mathf.Floor(walked / 0.4f))
+                        Visual("CannonMark", PrimitiveType.Cube, path[i], new Vector3(0.06f, 0.06f, 0.22f), Quaternion.LookRotation(seg), Color.white, lv.root); // white: readable on every world's felt
+                }
             }
         }
     }
@@ -173,6 +190,85 @@ public static partial class LevelBuilder
         var m = Mat(mat + link, LinkColors[link]);
         foreach (var r in go.GetComponentsInChildren<Renderer>())
             r.sharedMaterials = r.sharedMaterials.Select(s => s && s.name.StartsWith(mat) ? m : s).ToArray();
+    }
+
+    // ---------- color-blind symbols: a dark shape on the colored modules, so color isn't the only way to tell them apart ----------
+    // link colors (LinkColors order) on buttons and gates: circle, square, triangle, star, cross, diamond, ring
+    static readonly Color SymbolColor = new(0.08f, 0.08f, 0.1f);
+    static readonly Mesh[] symbolMeshes = new Mesh[7];
+
+    /// <summary>The flat shape (fits a 1×1 square, normal +y, its "up" = +z).</summary>
+    public static Mesh SymbolMesh(int shape)
+    {
+        if (symbolMeshes[shape]) return symbolMeshes[shape];
+        var pts = new List<Vector2>(); // outline, counter-clockwise from above, fanned from `center` (every shape is star-shaped around it)
+        var center = Vector2.zero;
+        void Ring(int n, float r0, float r1, float turn = 0)
+        {
+            for (int i = 0; i < n; i++)
+            {
+                float a = turn + i * Mathf.PI * 2 / n, r = i % 2 == 0 ? r0 : r1;
+                pts.Add(new Vector2(Mathf.Cos(a), Mathf.Sin(a)) * r);
+            }
+        }
+        switch (shape)
+        {
+            case 0: Ring(16, 0.48f, 0.48f); break;
+            case 1: pts.AddRange(new[] { new Vector2(0.4f, -0.4f), new Vector2(0.4f, 0.4f), new Vector2(-0.4f, 0.4f), new Vector2(-0.4f, -0.4f) }); break;
+            case 2: pts.AddRange(new[] { new Vector2(0.48f, -0.36f), new Vector2(0, 0.48f), new Vector2(-0.48f, -0.36f) }); center = new Vector2(0, -0.08f); break;
+            case 3: Ring(10, 0.5f, 0.21f, Mathf.PI / 2); break;
+            case 4:
+                foreach (var (x, y) in new[] { (0.15f, -0.48f), (0.15f, -0.15f), (0.48f, -0.15f), (0.48f, 0.15f), (0.15f, 0.15f), (0.15f, 0.48f),
+                             (-0.15f, 0.48f), (-0.15f, 0.15f), (-0.48f, 0.15f), (-0.48f, -0.15f), (-0.15f, -0.15f), (-0.15f, -0.48f) })
+                    pts.Add(new Vector2(x, y));
+                break;
+            case 5: pts.AddRange(new[] { new Vector2(0, -0.5f), new Vector2(0.36f, 0), new Vector2(0, 0.5f), new Vector2(-0.36f, 0) }); break;
+        }
+        var v = new List<Vector3>();
+        var tri = new List<int>();
+        if (shape == 6) // ring: a band between two circles
+        {
+            const int N = 16;
+            for (int i = 0; i < N; i++)
+            {
+                float a = i * Mathf.PI * 2 / N, b = (i + 1) * Mathf.PI * 2 / N;
+                int k = v.Count;
+                foreach (var (ang, r) in new[] { (a, 0.48f), (a, 0.26f), (b, 0.48f), (b, 0.26f) }) v.Add(new Vector3(Mathf.Cos(ang) * r, 0, Mathf.Sin(ang) * r));
+                tri.AddRange(new[] { k, k + 1, k + 2, k + 1, k + 3, k + 2 }); // clockwise from above = facing up
+            }
+        }
+        else
+        {
+            v.Add(new Vector3(center.x, 0, center.y));
+            foreach (var p in pts) v.Add(new Vector3(p.x, 0, p.y));
+            for (int i = 0; i < pts.Count; i++) tri.AddRange(new[] { 0, 1 + (i + 1) % pts.Count, 1 + i });
+        }
+        var m = new Mesh { name = "Symbol" + shape, hideFlags = HideFlags.DontSave };
+        m.SetVertices(v);
+        m.SetTriangles(tri, 0);
+        m.SetNormals(v.ConvertAll(_ => Vector3.up));
+        m.RecalculateBounds();
+        return symbolMeshes[shape] = m;
+    }
+
+    static void Symbol(Transform parent, int shape, Vector3 pos, Quaternion rot, float size)
+    {
+        var go = new GameObject("Symbol", typeof(MeshFilter), typeof(MeshRenderer));
+        go.transform.SetParent(parent, false);
+        go.transform.SetLocalPositionAndRotation(pos, rot);
+        go.transform.localScale = Vector3.one * size;
+        go.GetComponent<MeshFilter>().sharedMesh = SymbolMesh(shape);
+        var r = go.GetComponent<MeshRenderer>();
+        r.sharedMaterial = Mat("Symbol", SymbolColor);
+        r.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+    }
+
+    // on a 1×1 block `height` tall: on top and on the four sides (the camera is often low, the sides read better)
+    static void BoxSymbols(Transform parent, int shape, float height)
+    {
+        Symbol(parent, shape, Vector3.up * (height + 0.004f), Quaternion.identity, 0.5f);
+        foreach (var n in new[] { Vector3.forward, Vector3.back, Vector3.left, Vector3.right })
+            Symbol(parent, shape, n * 0.504f + Vector3.up * height / 2, Quaternion.LookRotation(Vector3.up, n), 0.5f);
     }
 
     static Wall SquareWall(Vector3 cell, float height)
@@ -224,7 +320,15 @@ public static partial class LevelBuilder
             case Block:
                 lv.walls.Add(SquareWall(cell, cell.y + BlockHeight));
                 break;
-            case 'K': Tint(go, "ButtonCap", LinkOf(ang)); break;
+            case 'K':
+                Tint(go, "ButtonCap", LinkOf(ang));
+                Symbol(go.transform, LinkOf(ang), Vector3.up * 0.085f, Quaternion.identity, 0.34f);
+                break;
+            case Cannon:
+                var cm = go.GetComponent<CannonModule>();
+                int tilt = CannonTiltOf(ang);
+                if (cm && cm.barrel && tilt > 0) cm.barrel.localRotation = Quaternion.Euler(PoolPhysics.CannonElevation - tilt, 0, 0) * cm.barrel.localRotation; // around the pivot, as PoolPhysics.CannonShot
+                break;
             case PortalBlue: lv.portalBlue = key; break;
             case PortalOrange: lv.portalOrange = key; break;
             case Gate: case TimedWall: case TimedWallInv:
@@ -233,7 +337,7 @@ public static partial class LevelBuilder
                 lv.walls.Add(wall);
                 lv.movers.Add(new Mover { wall = wall, visual = go.transform, floor = cell.y, cell = key, timed = c != Gate, inverted = inv, up = !inv, shownUp = !inv,
                     period = timedSet ? timedSet.period : PoolPhysics.TimedPeriod, link = LinkOf(ang) });
-                if (c == Gate) Tint(go, "Gate", LinkOf(ang));
+                if (c == Gate) { Tint(go, "Gate", LinkOf(ang)); BoxSymbols(go.transform, LinkOf(ang), BlockHeight); }
                 if (inv) go.transform.position += Vector3.up * (0.03f - BlockHeight); // already down, no slide at the start
                 break;
             case 'Q':
@@ -523,7 +627,7 @@ public static partial class LevelBuilder
             case Cannon: // carriage on wheels and a barrel aimed up toward +z (its angle), pivot and size as PoolPhysics.Cannon*
                 Visual("CannonCarriage", PrimitiveType.Cube, up * 0.255f, new Vector3(0.96f, 0.51f, 0.85f), id, CannonWoodColor, root);
                 var gun = Visual("CannonBarrel", PrimitiveType.Cylinder, PoolPhysics.CannonPivot, new Vector3(0.63f, PoolPhysics.CannonHalf * 2, 0.63f),
-                    Quaternion.Euler(90 - PoolPhysics.CannonElevation, 0, 0), CannonColor, root); // its length (up) tipped toward +z
+                    Quaternion.Euler(90 - PoolPhysics.CannonElevation, 0, 0), CannonColor, root); // its length (up) tipped toward +z (Module tilts it to the tile's elevation)
                 root.gameObject.AddComponent<CannonModule>().barrel = gun.transform;
                 break;
         }

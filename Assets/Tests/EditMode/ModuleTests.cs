@@ -23,6 +23,14 @@ public class ModuleTests
 
     [TearDown] public void Clean() { if (lv?.root) Object.DestroyImmediate(lv.root.gameObject); lv = null; } // pure-logic tests build no level
 
+    [Test] public void DiagFelt_HoldsTheBallOnlyOnItsFeltHalf()
+    {
+        Build("#####\n#0.\\#\n#####\n---\n> 3 1 0\n"); // felt half toward the far-right corner
+        Assert.IsNotNull(lv.GroundAt(new Vector3(3.3f, R, 1.3f)), "felt half");
+        Assert.IsNull(lv.GroundAt(new Vector3(2.7f, R, 0.7f)), "empty half: it falls");
+        Assert.IsNotNull(lv.GroundAt(new Vector3(2f, R, 1f)), "the felt beside it");
+    }
+
     [Test] public void DiagRail_TurnsTheBallNinetyDegrees()
     {
         Build("######\n#....#\n#0../#\n######\n---\n> 4 1 90\n"); // rail half toward the near-right corner
@@ -37,6 +45,61 @@ public class ModuleTests
             turned |= b.v.z > 0.5f && Mathf.Abs(b.v.x) < b.v.z * 0.3f;
         }
         Assert.IsTrue(turned);
+        Assert.IsEmpty(lv.hollowDiags, "felt in front: a normal diagonal rail");
+    }
+
+    [Test] public void DiagRail_NothingInFront_LeavesTheFreeHalfEmpty()
+    {
+        Build("...\n /.\n"); // (1, 0): rail corner far-right, its felt half faces two empty cells
+        var c = new Vector2Int(1, 0);
+        Assert.IsTrue(lv.hollowDiags.ContainsKey(c));
+        Assert.IsFalse(lv.Supports(new Vector3(0.8f, R, -0.2f)), "free half: no felt, the ball drops");
+        Assert.IsTrue(lv.Supports(new Vector3(1.2f, R, 0.2f)), "rail half: still table");
+    }
+
+    [Test] public void Lava_VaporizesTheBall()
+    {
+        Lane("#0........$#"); // flows 5 tiles toward the ball, not onto it
+        var b = lv.balls[0];
+        Assert.IsFalse(b.falling, "the flow doesn't reach the start");
+        PoolPhysics.Shoot(b, Vector3.right, 6, 0, 0);
+        PoolPhysics.Simulate(lv, 3f);
+        Assert.IsTrue(b.falling);
+        Assert.Less(b.transform.position.y, 0);
+    }
+
+    [Test] public void Water_EnclosedPool_BallSinksToTheBottomAndStops()
+    {
+        // floor 0: water between rails (closed: no flow); floor 1: felt with a hole over it
+        Build("###;#\n---\npiano 1 0 0\n#0. #\n---\n");
+        Assert.AreEqual(1, lv.liquids.Count, "closed in: it doesn't spread");
+        Assert.AreEqual(Vector3.zero, lv.liquids[new Vector2Int(3, 0)][0].flow);
+        var b = lv.balls[0];
+        PoolPhysics.Shoot(b, Vector3.right, 3, 0, 0);
+        PoolPhysics.Simulate(lv, 4f);
+        var p = b.transform.position;
+        Assert.AreEqual(3, p.x, 0.3f);
+        Assert.AreEqual(R, p.y, 1e-3f, "on the pool's bottom");
+        Assert.IsFalse(b.falling || b.airborne || b.IsMoving);
+        Assert.IsTrue(b.wet);
+    }
+
+    [Test] public void Water_Stacked_IsOneDeepPool()
+    {
+        Build("###;#\n---\npiano 1 0 0\n###;#\n---\n");
+        Assert.IsFalse(lv.sheets[1].Supports(new Vector3(3, Step + R, 0)), "no felt between the two water tiles");
+        Assert.AreEqual(2 * Step, lv.LiquidAt(new Vector3(3, Step, 0)).top, 1e-3f, "under the top surface");
+    }
+
+    [Test] public void Water_SpreadsAndCarriesTheBall()
+    {
+        Lane("#;.........#", "0 9 3\n"); // ball on (3, 1), in the stream
+        var flows = lv.liquids;
+        Assert.IsTrue(flows.ContainsKey(new Vector2Int(6, 1)) && !flows.ContainsKey(new Vector2Int(7, 1)), "5 tiles of flow");
+        Assert.Less(lv.liquids[new Vector2Int(6, 1)][0].top, lv.liquids[new Vector2Int(2, 1)][0].top, "thinner further away");
+        var b = lv.balls[0];
+        PoolPhysics.Simulate(lv, 1.5f);
+        Assert.Greater(b.transform.position.x, 4.5f, "carried away from the source");
     }
 
     [Test] public void Ramp_FastBallClimbsToTheUpperFloor()
@@ -447,6 +510,14 @@ public class ModuleTests
     {
         Assert.AreEqual(3 + 7, CannonLanding(4, 7), 0.15f);
         Assert.AreEqual(3 + 10, CannonLanding(4, 10), 0.15f);
+    }
+
+    [Test] public void Cannon_ElevationSettingKeepsTheLanding()
+    {
+        // setting = range + 100 × elevation: steep or flat, the arc still lands on the range
+        Assert.AreEqual(3 + 7, CannonLanding(4, LevelBuilder.CannonSetting(7, 45)), 0.15f);
+        Assert.AreEqual(3 + 7, CannonLanding(4, LevelBuilder.CannonSetting(7, 70)), 0.15f);
+        Assert.AreEqual(70, LevelBuilder.CannonTiltOf(LevelBuilder.WithSetting(90, LevelBuilder.CannonSetting(7, 70))));
     }
 
     [Test] public void Gate_OnlyItsColorButtonOpensIt()

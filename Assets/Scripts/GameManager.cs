@@ -24,6 +24,7 @@ public class GameManager : MonoBehaviour
     int livesUsed;
     (List<(Ball b, Vector3 pos, Quaternion rot, Vector3 scale, Vector2Int? cell)> balls, float time, int shots, int foulsLeft)? beforeShot;
     bool takeCheckpoint, checkpointIsStart; // next shot saves the checkpoint (start, or after a clean shot); is it the start?
+    bool atCheckpoint; // the balls are where the checkpoint has them: nothing to undo
     int Goal => customText != null ? 8 : Worlds.BallOf(levelIndex);
     List<int> levels; // indices of the levelNN files in Resources/Levels, sorted
     Ball cue;
@@ -222,6 +223,7 @@ public class GameManager : MonoBehaviour
         livesUsed = 0;
         beforeShot = null;
         takeCheckpoint = true;
+        atCheckpoint = true;
         par = LevelBuilder.ParOf(text);
         startSpot.Clear();
         foreach (var b in level.balls)
@@ -272,6 +274,7 @@ public class GameManager : MonoBehaviour
         cam.nearClipPlane = 0.05f;
         if (!cam.TryGetComponent(out OrbitCamera orbit)) orbit = cam.gameObject.AddComponent<OrbitCamera>();
         orbit.table = level.bounds;
+        orbit.level = level;
         orbit.follow = cue.transform.position;
         orbit.Snap();
         orbit.yaw = yaw; // the level's "stecca" line, default 90 = down the table toward the rack (+x)
@@ -311,6 +314,7 @@ public class GameManager : MonoBehaviour
             beforeShot = (level.balls.Select(b => (b, b.transform.position, b.transform.rotation, b.transform.localScale, b.cell)).ToList(), level.time, run.shots, run.foulsLeft);
             takeCheckpoint = false;
         }
+        atCheckpoint = false;
         firstHit = -1;
         run.Shot();
         potted.Clear();
@@ -322,11 +326,14 @@ public class GameManager : MonoBehaviour
     void Update()
     {
         ui.SetHint(state == State.Aiming && !paused && !(cueCtl.orbit && cueCtl.orbit.Free) ? Hint() : null);
+        if (state is not (State.Menu or State.Editor)) Camera.main.fieldOfView = GameUI.GameFov(gameFov, Camera.main.aspect); // follows the phone turning
+        if (state != State.Multiplayer) ui.SetTouchHud(state is State.Aiming or State.Rolling && !paused, true, Undo);
         if (state is State.Multiplayer or State.Editor) return; // MultiplayerGame / LevelEditor drive
         if (state == State.Menu) { MenuCamera(); return; }
         var kb = Keyboard.current;
         // Esc with the right button held cancels the shot (CueController); otherwise it opens/closes the pause menu
-        bool esc = kb != null && kb.escapeKey.wasPressedThisFrame && ui.escFrame != Time.frameCount;
+        bool esc = (kb != null && kb.escapeKey.wasPressedThisFrame && ui.escFrame != Time.frameCount) || GameUI.EscTap;
+        GameUI.EscTap = false;
         if (paused)
         {
             if (esc && !ui.OnSettings) Pause(false);
@@ -337,10 +344,11 @@ public class GameManager : MonoBehaviour
             Pause(true);
             return;
         }
-        if (kb != null && kb.rKey.wasPressedThisFrame) { if (state == State.GameOver) StartLevel(levelIndex); else Load(levelIndex); }
-        if (kb != null && kb.mKey.wasPressedThisFrame) { ShowMenu(); return; }
+        if (Keys.Down(Keys.Act.Restart)) { if (state == State.GameOver) StartLevel(levelIndex); else Load(levelIndex); }
+        if (Keys.Down(Keys.Act.Menu)) { ShowMenu(); return; }
         int next = NextLevel();
-        if (kb != null && kb.nKey.wasPressedThisFrame && state == State.GameOver && next > 0) StartLevel(next);
+        if (Keys.Down(Keys.Act.Next) && state == State.GameOver && next > 0) StartLevel(next);
+        if (Keys.Down(Keys.Act.Undo)) Undo();
 
         if (level == null) return;
         PoolPhysics.Simulate(level, Mathf.Min(Time.deltaTime, 0.05f));
@@ -403,8 +411,17 @@ public class GameManager : MonoBehaviour
         SetState(State.Aiming);
     }
 
+    /// <summary>Undo (Backspace / touch button): back to the checkpoint like a foul, using a life (free if it is the start).
+    /// While aiming after a clean shot = undo that shot; while the balls roll = undo this one.</summary>
+    void Undo()
+    {
+        if (paused || beforeShot == null || state is not (State.Aiming or State.Rolling) || state == State.Aiming && atCheckpoint) return;
+        takeCheckpoint = false; // the checkpoint stays the one we go back to
+        Rewind(true);
+    }
+
     // a life: balls, clock (timed walls, platforms), shots and fouls as they were before the last shot
-    void Rewind()
+    void Rewind(bool undo = false)
     {
         var (balls, time, shots, foulsLeft) = beforeShot.Value;
         foreach (var b in level.balls) b.gameObject.SetActive(false); // nothing new appears during a shot, but be safe
@@ -421,12 +438,11 @@ public class GameManager : MonoBehaviour
         level.time = time;
         run.shots = shots;
         run.foulsLeft = foulsLeft;
-        if (checkpointIsStart) ui.Toast("Di nuovo dall'inizio (nessuna vita: non avevi ancora fatto progressi)");
-        else
-        {
-            livesUsed++;
-            ui.Toast($"Vita usata ({livesUsed}): torni all'ultimo tiro buono.  R = ricomincia da capo");
-        }
+        atCheckpoint = true;
+        if (!checkpointIsStart) livesUsed++;
+        if (undo) ui.Toast(checkpointIsStart ? "Tiro annullato" : $"Tiro annullato: vita usata ({livesUsed})");
+        else if (checkpointIsStart) ui.Toast("Di nuovo dall'inizio (nessuna vita: non avevi ancora fatto progressi)");
+        else ui.Toast($"Vita usata ({livesUsed}): torni all'ultimo tiro buono.  {Keys.Name(Keys.Act.Restart)} = ricomincia da capo");
         SetState(State.Aiming);
     }
 
@@ -457,20 +473,32 @@ public class GameManager : MonoBehaviour
         if (crown) notes.Add("Corona conquistata!");
         else if (first) notes.Add("Primo completamento!");
         else if (record) notes.Add("Nuovo record!");
-        if (livesUsed > 0 && !Crown(levelIndex) && Rules.Crown(shots, par)) notes.Add("Corona solo senza usare vite: riprova senza (R)");
+        if (livesUsed > 0 && !Crown(levelIndex) && Rules.Crown(shots, par)) notes.Add("Corona solo senza usare vite: riprova senza");
         notes.AddRange(locked.Where(BallArt.Unlocked).Select(s => $"Nuova skin sbloccata: {BallArt.Skins[s].name}"));
         ui.ShowResults(levelIndex, NextLevel(), shots, par, attempts, livesUsed, Time.time - levelStart, string.Join("\n", notes));
     }
 
     int NextLevel() => customText != null ? 0 : levels.FirstOrDefault(i => i > levelIndex);
 
-    // onboarding: only in the levels that introduce a control ([KEY] = key cap, GameUI.SetHint)
-    string Hint() => customText != null ? null : levelIndex switch
+    // onboarding: only in the levels that introduce a control ([KEY] = key cap, GameUI.SetHint); a finger gets its own
+    string Hint()
     {
-        1 => cueCtl.Pulling ? "Rilascia [DESTRO] per tirare" : "Tieni [DESTRO] e tira il mouse indietro per caricare il tiro",
-        2 => cueCtl.Pulling ? "Tieni anche [SINISTRO] e muovi il mouse: effetto sulla bianca"
-            : "[SINISTRO] + mouse  gira e mira\n[CTRL] + [SINISTRO]  guarda senza muovere la stecca\n[ROTELLA] zoom   [T] dall'alto   [F] volo libero\n[DESTRO] + [SINISTRO] insieme: il mouse sposta l'effetto sulla bianca",
-        7 => "[W] / [S] alzano e abbassano la stecca: dall'alto la bianca gira",
-        _ => null,
-    };
+        if (customText != null) return null;
+        if (GameUI.TouchMode) return levelIndex switch
+        {
+            1 => cueCtl.Pulling ? "Alza il dito per tirare (riportala in cima = niente tiro)" : "Trascina in giù la barra della potenza (in basso a destra) per caricare il tiro",
+            2 => "Un dito sul tavolo gira e mira, due dita zoom\nUn dito sulla bianca in basso a destra = effetto   ·   ‹ › mira fine",
+            7 => "[+] / [-] sopra la bianca alzano e abbassano la stecca: dall'alto la bianca gira",
+            _ => null,
+        };
+        string K(Keys.Act a) => $"[{Keys.Name(a)}]";
+        return levelIndex switch
+        {
+            1 => cueCtl.Pulling ? "Rilascia [DESTRO] per tirare" : "Tieni [DESTRO] e tira il mouse indietro per caricare il tiro",
+            2 => cueCtl.Pulling ? "Tieni anche [SINISTRO] e muovi il mouse: effetto sulla bianca"
+                : $"[SINISTRO] + mouse  gira e mira\n[CTRL] + [SINISTRO]  guarda senza muovere la stecca\n[ROTELLA] zoom   {K(Keys.Act.TopView)} dall'alto   {K(Keys.Act.FreeFly)} volo libero\n[DESTRO] + [SINISTRO] insieme: il mouse sposta l'effetto sulla bianca",
+            7 => $"{K(Keys.Act.CueUp)} / {K(Keys.Act.CueDown)} alzano e abbassano la stecca: dall'alto la bianca gira",
+            _ => null,
+        };
+    }
 }

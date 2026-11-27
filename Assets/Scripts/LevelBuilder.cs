@@ -51,6 +51,23 @@ public static partial class LevelBuilder
         public List<Wall> walls = new();
         public readonly Dictionary<Vector2Int, List<Wall>> wallGrid = new(); // walls near each cell, for physics
         public List<Pocket> pockets = new();
+        public readonly Dictionary<Vector2Int, Vector2> hollowDiags = new(); // diagonal rails with nothing in front: toward the rail corner
+        public readonly Dictionary<Vector2Int, List<Liquid>> liquids = new(); // main only: water / lava per cell, every floor (BuildLiquids)
+
+        // the liquid a ball at p touches (lava first), null = none
+        // shortcut: only the cell under its center, a ball grazing a lava cell's side lives; check the neighbors if it reads wrong
+        public Liquid LiquidAt(Vector3 p)
+        {
+            if (!liquids.TryGetValue(CellOf(p), out var list)) return null;
+            Liquid hit = null;
+            foreach (var l in list)
+                if (p.y - Ball.Radius < l.top - 0.01f && p.y + Ball.Radius > l.bottom + 0.01f)
+                {
+                    if (l.c == Lava) return l;
+                    if (hit == null || l.top > hit.top) hit = l; // in a deep pool: the surface it is under counts
+                }
+            return hit;
+        }
         public Bounds bounds;
 
         public static Vector2Int CellOf(Vector3 p) => new(Mathf.RoundToInt(p.x), Mathf.RoundToInt(p.z));
@@ -150,6 +167,8 @@ public static partial class LevelBuilder
             var plat = PlatformAt(p);
             if (plat != null) return plat.center.y;
             var c = CellOf(p);
+            // shortcut: on an upper floor the ball then drops to the floor-0 line, not onto a lower floor; fix if levels need it
+            if (hollowDiags.TryGetValue(c, out var hg) && Vector2.Dot(new Vector2(p.x - c.x, p.z - c.y), hg) < 0) return null; // the empty half
             float bottom = p.y - Ball.Radius;
             if (stacks.TryGetValue(c, out var st))
             {
@@ -194,7 +213,7 @@ public static partial class LevelBuilder
         x >= 0 && row >= 0 && x < t.GetLength(0) && row < t.GetLength(1) ? t[x, row] : ' ';
 
     // world cell (x, z) -> text grid (rows run opposite to z)
-    static char At(char[,] t, Vector2Int c) => At(t, c.x, t.GetLength(1) - 1 - c.y);
+    public static char At(char[,] t, Vector2Int c) => At(t, c.x, t.GetLength(1) - 1 - c.y);
 
     public static char[,] Parse(string text)
     {
@@ -276,7 +295,7 @@ public static partial class LevelBuilder
     public const string UnderTag = "sotto";
 
     // modules that stand on the table instead of replacing it: on felt, on a rail or on a bridge's deck
-    public const string OnTopChars = "X><^VJTYIMWKGLQNZPU=@%!&}{~()";
+    public const string OnTopChars = "X><^VJTYIMWKGLQNZPU=@%!&}{~();$";
 
     public static bool OnTop(char c) => OnTopChars.IndexOf(c) >= 0;
 
@@ -549,7 +568,7 @@ public static partial class LevelBuilder
         Dictionary<Vector2Int, char> under = null, Dictionary<Vector2Int, List<(char c, int angle)>> above = null, bool stack = false)
     {
         if (BoostChars.IndexOf(c) >= 0) c = '>';
-        if (c is Ramp or PlatformTile or DiagRail or WindFan or Track or Saw) angle = ((Mathf.RoundToInt(angle / 90f) * 90) % 360 + 360) % 360;
+        if (c is Ramp or PlatformTile or DiagRail or DiagFelt or WindFan or Track or Saw) angle = ((Mathf.RoundToInt(angle / 90f) * 90) % 360 + 360) % 360;
         bool oriented = HasAngle(c);
         if (stack && above != null && Stackable(c) && cells.TryGetValue(cell, out var bottom) && (Stackable(bottom) || (bottom == PlatformTile && RidesPlatform(c))))
         {
@@ -853,6 +872,7 @@ public static partial class LevelBuilder
                         list.Add(wall);
                     }
             }
+        BuildLiquids(main);
         TableBase(main);
         return main;
     }
@@ -875,6 +895,11 @@ public static partial class LevelBuilder
         for (int r = 0; r < h; r++)
             for (int x = 0; x < w; x++)
                 if (OnTop(tiles[x, r])) lv.ground[x, r] = under.GetValueOrDefault(new Vector2Int(x, h - 1 - r), '.');
+        // a liquid with the same liquid right under it has no felt: the ball sinks through to the bottom of the pool
+        var below = main.sheets.Find(s => s.floor == floor - 1);
+        for (int r = 0; below != null && r < h; r++)
+            for (int x = 0; x < w; x++)
+                if (IsLiquid(tiles[x, r]) && At(below.tiles, new Vector2Int(x, h - 1 - r)) == tiles[x, r]) lv.ground[x, r] = ' ';
         // a platform's track runs over nothing (a saw's lies on the felt)
         foreach (var t in main.trackPaths.Values)
             foreach (var (f, k) in t.nodes)
