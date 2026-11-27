@@ -173,7 +173,7 @@ public partial class MultiplayerGame
     {
         var mouse = Mouse.current;
         bool placing = turn == me && ballInHand;
-        if (placing != handView) orbit.Top = handView = placing; // the whole table from above while placing, back after
+        if (placing != handView) orbit.Top = orbit.wholeTable = handView = placing; // the whole table from above while placing, back after
         bool show = placing && mouse != null;
         Vector3 q = default;
         if (show)

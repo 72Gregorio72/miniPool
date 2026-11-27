@@ -4,68 +4,167 @@ using System.Linq;
 using UnityEngine;
 using UnityEngine.UI;
 
-// "Crea livelli" screens: the user's levels, the editor HUD (Geometry Dash style: tabs on the left of a bottom panel,
-// palette in the middle, floor / rotation on the right, undo / playtest / save at the top), its cards and the results
-// of a user level. The editing is LevelEditor's; every button calls it and it rebuilds this HUD.
+// "Crea livelli" screens: the user's levels (cards with a spinning 3D preview), the Community, the editor HUD (Geometry Dash
+// style: tabs on the left of a wooden bottom panel, palette in the middle, floor / rotation on the right, undo / playtest /
+// publish at the top), its cards and the results of a user level. The editing is LevelEditor's; every button calls it and it
+// rebuilds this HUD.
 public partial class GameUI
 {
-    const int LevelsPerPage = 6;
-    static readonly Color Warn = new(1f, 0.72f, 0.3f), Panel = new(0.08f, 0.09f, 0.11f, 0.9f), Tile = new(1, 1, 1, 0.08f);
+    const int CardsPerPage = 6;
+    static readonly Color Warn = new(1f, 0.72f, 0.3f), Tile = new(1, 1, 1, 0.08f), Ok = new(0.45f, 0.9f, 0.5f), Online = new(0.4f, 0.75f, 1f);
     Action myLevelsBack;
-    int myLevelsPage;
+    int myLevelsPage, communityPage;
+
+    // ---------- level cards ----------
+
+    // 540 x 340: title, a line under it, a badge, the level's 3D preview on the left; returns the card (buttons go on the right / bottom)
+    RectTransform LevelCard(Transform parent, Vector2 pos, string text, int i, string title, string line, string badge, Color badgeColor)
+    {
+        const float w = 540, h = 340;
+        var card = Box(parent, new Color(0.1f, 0.11f, 0.14f, 0.92f), pos, new Vector2(w, h));
+        Label(card, title, 30, White, new Vector2(-w / 2 + 22, 142), new Vector2(360, 40), TextAnchor.MiddleLeft, true);
+        Label(card, line, 20, new Color(1, 1, 1, 0.6f), new Vector2(-w / 2 + 22, 110), new Vector2(360, 26), TextAnchor.MiddleLeft);
+        if (badge != null)
+        {
+            var b = Box(card, badgeColor, new Vector2(w / 2 - 82, 140), new Vector2(140, 34));
+            Label(b, badge, 18, Ink, Vector2.zero, new Vector2(140, 34), bold: true);
+        }
+        var frame = Box(card, Ink, new Vector2(-110, 0), new Vector2(296, 196));
+        try
+        {
+            var img = Rect(frame, Vector2.zero, new Vector2(288, 188)).gameObject.AddComponent<RawImage>();
+            img.texture = PiecePreview(text, i);
+            img.raycastTarget = false;
+        }
+        catch (Exception) { Label(frame, "?", 60, Grey, Vector2.zero, new Vector2(288, 188), bold: true); } // not a level we can build
+        return card;
+    }
+
+    // ‹ 1 / 3 › at pos; turn(d) shows the page before / after
+    void Pager(Transform parent, Vector2 pos, int page, int pages, Action<int> turn)
+    {
+        if (pages <= 1) return;
+        if (page > 0) ArrowButton(parent, "‹", pos + new Vector2(-120, 0), () => turn(-1));
+        Label(parent, $"{page + 1} / {pages}", 30, White, pos, new Vector2(200, 50), bold: true, shadow: true);
+        if (page < pages - 1) ArrowButton(parent, "›", pos + new Vector2(120, 0), () => turn(1));
+    }
+
+    static Vector2 CardSpot(int i) => new((i % 3 - 1) * 570, i < 3 ? 60 : -300);
+
+    Button CardBtn(Transform card, string s, Color bg, Color fg, Vector2 pos, Vector2 size, Action click, int font = 22)
+    {
+        var b = Btn(card, s, bg, fg, pos, size, click, round);
+        b.GetComponentInChildren<Text>().fontSize = font;
+        return b;
+    }
+
+    // a button that asks once: the first click turns it into "Sicuro?", the second does it
+    void ConfirmBtn(Transform card, string s, Vector2 pos, Vector2 size, Action click)
+    {
+        bool armed = false;
+        Button b = null;
+        b = CardBtn(card, s, Glass, White, pos, size, () =>
+        {
+            if (armed) { click(); return; }
+            armed = true;
+            b.GetComponentInChildren<Text>().text = "Sicuro?";
+            b.GetComponent<Image>().color = new Color(0.9f, 0.3f, 0.3f);
+        }, 18);
+    }
 
     // ---------- the user's levels ----------
 
-    public void ShowMyLevels(List<string> names, Action create, Action<string> edit, Action<string> play, Action<string> copy, Action<string> duplicate, Action<string> export,
-        Action<string> delete, Action paste, Action import, Action folder, Action back)
+    public void ShowMyLevels(LevelEditor e)
     {
         Hide();
         screen = Page.MyLevels;
-        myLevelsBack = back;
+        myLevelsBack = ShowHome;
         var full = Rect(root, Vector2.zero, Vector2.zero);
-        Box(full, new Color(0, 0, 0, 0.5f), Vector2.zero, Vector2.zero, null);
+        Box(full, new Color(0, 0, 0, 0.55f), Vector2.zero, Vector2.zero, null);
         var top = Corner(full, new Vector2(0, 1));
         Label(top, "M I N I P O O L", 26, new Color(1, 1, 1, 0.7f), new Vector2(90, -70), new Vector2(600, 40), TextAnchor.MiddleLeft, true, true);
-        Label(top, "Crea livelli", 76, White, new Vector2(90, -135), new Vector2(1000, 90), TextAnchor.MiddleLeft, true, true);
-        Btn(Corner(full, new Vector2(1, 1)), "Indietro", Glass, White, new Vector2(-170, -80), new Vector2(220, 70), back, round);
+        Label(top, "Crea livelli", 76, White, new Vector2(90, -135), new Vector2(1000, 90), TextAnchor.MiddleLeft, true, true, TitleFont);
+        var tr = Corner(full, new Vector2(1, 1));
+        Btn(tr, "Indietro", Glass, White, new Vector2(-170, -80), new Vector2(220, 70), ShowHome, round);
+        var search = Input(tr, "Cerca…", new Vector2(-520, -80), new Vector2(420, 70), name: true);
+        search.text = e.filter;
+        search.onEndEdit.AddListener(s => { e.filter = s.Trim(); myLevelsPage = 0; ShowMyLevels(e); });
 
         var c = Corner(full, new Vector2(0.5f, 0.5f));
         var accent = Worlds.ThemeOf(0).accent;
-        Bar(c, new Vector2(0, 300), new Vector2(320, 84), 20, ("Nuovo livello", accent, Ink, create), ("Incolla livello", Glass, White, paste),
-            ("Importa file", Glass, White, import), ("Apri cartella", Glass, White, folder));
+        Bar(c, new Vector2(0, 300), new Vector2(290, 80), 18, ("Nuovo livello", accent, Ink, () => e.Open(null)), ("Incolla livello", Glass, White, e.PasteFromList),
+            ("Importa file", Glass, White, e.Import), ("Apri cartella", Glass, White, LevelEditor.OpenFolder), ("♥ Community", Online, Ink, e.ShowCommunity));
 
-        int pages = Mathf.Max(1, (names.Count + LevelsPerPage - 1) / LevelsPerPage);
+        var names = LevelEditor.Names().Where(n => e.filter.Length == 0 || n.IndexOf(e.filter, StringComparison.OrdinalIgnoreCase) >= 0).ToList();
+        int pages = Mathf.Max(1, (names.Count + CardsPerPage - 1) / CardsPerPage);
         myLevelsPage = Mathf.Clamp(myLevelsPage, 0, pages - 1);
         if (names.Count == 0)
-            Label(c, "Ancora nessun livello: creane uno con «Nuovo livello» o importa un file", 32, new Color(1, 1, 1, 0.75f), new Vector2(0, 60), new Vector2(1400, 50), shadow: true);
-        var shown = names.Skip(myLevelsPage * LevelsPerPage).Take(LevelsPerPage).ToList();
+            Label(c, e.filter.Length > 0 ? $"Nessun livello con «{e.filter}»" : "Ancora nessun livello: creane uno con «Nuovo livello», o scaricane uno dalla Community",
+                32, new Color(1, 1, 1, 0.75f), new Vector2(0, 60), new Vector2(1400, 50), shadow: true);
+        var shown = names.Skip(myLevelsPage * CardsPerPage).Take(CardsPerPage).ToList();
         for (int i = 0; i < shown.Count; i++)
         {
             string n = shown[i];
-            float y = 180 - i * 96;
-            var row = Box(c, Tile, new Vector2(0, y), new Vector2(1500, 84));
-            Label(row, n, 34, White, new Vector2(-720, 0), new Vector2(500, 84), TextAnchor.MiddleLeft, true);
-            Button del = null;
-            bool armed = false;
-            del = Bar(row, new Vector2(265, 0), new Vector2(150, 64), 10, ("Modifica", accent, Ink, () => edit(n)), ("Gioca", Glass, White, () => play(n)),
-                ("Copia", Glass, White, () => copy(n)), ("Duplica", Glass, White, () => duplicate(n)), ("Esporta", Glass, White, () => export(n)), ("Elimina", Glass, White, () =>
-                {
-                    if (armed) { delete(n); return; }
-                    armed = true; // second click deletes
-                    del.GetComponentInChildren<Text>().text = "Sicuro?";
-                }))[5];
-            del.GetComponentInChildren<Text>().fontSize = 22;
+            var text = LevelEditor.Read(n) ?? "";
+            bool published = LevelEditor.Published(n), verified = LevelEditor.Verified(text);
+            var card = LevelCard(c, CardSpot(i), text, i, n, LevelEditor.SavedAt(n).ToString("dd/MM/yyyy HH:mm"),
+                published ? "Pubblicato" : verified ? "✓ Verificato" : "Bozza", published ? Online : verified ? Ok : new Color(1, 1, 1, 0.5f));
+            CardBtn(card, "Modifica", accent, Ink, new Vector2(150, 62), new Vector2(210, 54), () => e.Open(n), 24);
+            CardBtn(card, "▶ Gioca", Glass, White, new Vector2(150, 2), new Vector2(210, 54), () => e.PlayFromList(n), 24);
+            CardBtn(card, published ? "Aggiorna online" : "Pubblica", verified ? Online : Glass, verified ? Ink : White, new Vector2(150, -58), new Vector2(210, 54), () => e.Publish(n), 22);
+            CardBtn(card, "Copia", Glass, White, new Vector2(-195, -140), new Vector2(120, 44), () => e.CopyFromList(n), 18);
+            CardBtn(card, "Duplica", Glass, White, new Vector2(-65, -140), new Vector2(120, 44), () => e.Duplicate(n), 18);
+            CardBtn(card, "Esporta", Glass, White, new Vector2(65, -140), new Vector2(120, 44), () => e.ExportFile(n), 18);
+            ConfirmBtn(card, "Elimina", new Vector2(195, -140), new Vector2(120, 44), () => e.Delete(n));
         }
-        if (pages > 1)
+        Pager(c, new Vector2(600, -505), myLevelsPage, pages, d => { myLevelsPage += d; ShowMyLevels(e); });
+        Label(Corner(full, new Vector2(0, 0)), "Nei tuoi livelli l'obiettivo è la 8.  Per pubblicare un livello finiscilo prima con ▶ Prova o ▶ Gioca.", 22,
+            new Color(1, 1, 1, 0.6f), new Vector2(60, 35), new Vector2(1200, 36), TextAnchor.MiddleLeft, shadow: true);
+    }
+
+    // ---------- community ----------
+
+    /// <summary>The published levels; list null = still loading.</summary>
+    public void ShowCommunity(LevelEditor e, List<Community.Entry> list)
+    {
+        Hide();
+        screen = Page.Community;
+        myLevelsBack = e.ShowList;
+        var full = Rect(root, Vector2.zero, Vector2.zero);
+        Box(full, new Color(0, 0, 0, 0.55f), Vector2.zero, Vector2.zero, null);
+        var top = Corner(full, new Vector2(0, 1));
+        Label(top, "M I N I P O O L", 26, new Color(1, 1, 1, 0.7f), new Vector2(90, -70), new Vector2(600, 40), TextAnchor.MiddleLeft, true, true);
+        Label(top, "Community", 76, White, new Vector2(90, -135), new Vector2(1000, 90), TextAnchor.MiddleLeft, true, true, TitleFont);
+        var tr = Corner(full, new Vector2(1, 1));
+        Btn(tr, "Indietro", Glass, White, new Vector2(-170, -80), new Vector2(220, 70), e.ShowList, round);
+        Btn(tr, "Aggiorna", Glass, White, new Vector2(-410, -80), new Vector2(220, 70), e.ShowCommunity, round);
+
+        var c = Corner(full, new Vector2(0.5f, 0.5f));
+        var sorts = Community.Sorts;
+        for (int i = 0; i < sorts.Length; i++)
         {
-            float by = 180 - LevelsPerPage * 96 + 10;
-            void Turn(int d) { myLevelsPage += d; ShowMyLevels(names, create, edit, play, copy, duplicate, export, delete, paste, import, folder, back); }
-            if (myLevelsPage > 0) ArrowButton(c, "‹", new Vector2(-120, by), () => Turn(-1));
-            Label(c, $"{myLevelsPage + 1} / {pages}", 30, White, new Vector2(0, by), new Vector2(200, 50), bold: true, shadow: true);
-            if (myLevelsPage < pages - 1) ArrowButton(c, "›", new Vector2(120, by), () => Turn(1));
+            var key = sorts[i].key;
+            bool on = e.communitySort == key;
+            CardBtn(c, sorts[i].label, on ? Online : Glass, on ? Ink : White, new Vector2((i - 1) * 300, 300), new Vector2(280, 72), () => { communityPage = 0; e.SortCommunity(key); }, 28);
         }
-        Label(Corner(full, new Vector2(0.5f, 0)), "Nei tuoi livelli l'obiettivo è mandare in buca la 8.   Cartella: " + LevelEditor.Dir, 22,
-            new Color(1, 1, 1, 0.6f), new Vector2(0, 40), new Vector2(1800, 36), shadow: true);
+        if (list == null) { Label(c, "Carico i livelli…", 40, White, new Vector2(0, 60), new Vector2(1200, 60), bold: true, shadow: true); return; }
+        if (list.Count == 0) { Label(c, "Nessun livello pubblicato: sii il primo! (Crea livelli > Pubblica)", 34, White, new Vector2(0, 60), new Vector2(1400, 60), shadow: true); return; }
+
+        int pages = (list.Count + CardsPerPage - 1) / CardsPerPage;
+        communityPage = Mathf.Clamp(communityPage, 0, pages - 1);
+        var shown = list.Skip(communityPage * CardsPerPage).Take(CardsPerPage).ToList();
+        for (int i = 0; i < shown.Count; i++)
+        {
+            var l = shown[i];
+            var date = DateTimeOffset.FromUnixTimeMilliseconds(l.date).LocalDateTime.ToString("dd/MM/yyyy");
+            var card = LevelCard(c, CardSpot(i), l.text ?? "", i, l.name, $"di {l.author} · {date}", l.mine ? "Tuo" : null, Online);
+            CardBtn(card, "▶ Gioca", Worlds.ThemeOf(0).accent, Ink, new Vector2(150, 62), new Vector2(210, 54), () => e.PlayCommunity(l, list), 24);
+            CardBtn(card, $"♥ {l.likes}", l.liked ? new Color(1f, 0.4f, 0.5f) : Glass, l.liked ? Ink : White, new Vector2(150, 2), new Vector2(210, 54), () => e.Like(l, list), 26);
+            CardBtn(card, "Salva copia", Glass, White, new Vector2(150, -58), new Vector2(210, 54), () => e.SaveCopy(l), 22);
+            Label(card, $"▶ {l.plays} partite", 22, new Color(1, 1, 1, 0.7f), new Vector2(-250, -140), new Vector2(300, 44), TextAnchor.MiddleLeft, true);
+            if (l.mine) ConfirmBtn(card, "Ritira", new Vector2(195, -140), new Vector2(120, 44), () => e.Unpublish(l, list));
+        }
+        Pager(c, new Vector2(600, -505), communityPage, pages, d => { communityPage += d; ShowCommunity(e, list); });
     }
 
     // ---------- editor HUD ----------
@@ -75,27 +174,35 @@ public partial class GameUI
         Hide();
         screen = Page.Editor;
         var full = Rect(root, Vector2.zero, Vector2.zero);
-        var accent = Worlds.ThemeOf(0).accent;
+        var theme = Worlds.ThemeOf(Mathf.Max(0, e.d.theme));
+        var accent = theme.accent;
 
-        // top bar: undo / redo + name on the left, playtest / save / copy / paste / export / settings / exit on the right
+        // top bar: undo / redo + name on the left, playtest / publish / save / settings / exit on the right
         var tl = Corner(full, new Vector2(0, 1));
         var undo = SmallBtn(tl, "↶ Annulla", new Vector2(110, -55), new Vector2(180, 64), e.Undo);
         var redo = SmallBtn(tl, "↷ Ripeti", new Vector2(300, -55), new Vector2(180, 64), e.Redo);
         undo.interactable = e.CanUndo;
         redo.interactable = e.CanRedo;
-        Label(tl, e.editName + (e.dirty ? " *" : ""), 34, White, new Vector2(410, -55), new Vector2(700, 64), TextAnchor.MiddleLeft, true, true);
+        Label(tl, e.editName + (e.dirty ? " *" : ""), 34, White, new Vector2(410, -55), new Vector2(560, 64), TextAnchor.MiddleLeft, true, true);
         var warnings = e.Warnings.Take(3).ToList();
         for (int i = 0; i < warnings.Count; i++)
             Label(tl, "⚠ " + warnings[i], 24, Warn, new Vector2(30, -115 - i * 34), new Vector2(1100, 34), TextAnchor.MiddleLeft, true, true);
-        Label(tl, LevelDraft.HelpOf(e.brush), 22, new Color(1, 1, 1, 0.8f), new Vector2(30, -115 - warnings.Count * 34), new Vector2(1300, 34), TextAnchor.MiddleLeft, false, true);
+        float y = -115 - warnings.Count * 34;
+        Label(tl, LevelDraft.HelpOf(e.brush), 22, new Color(1, 1, 1, 0.8f), new Vector2(30, y), new Vector2(1300, 34), TextAnchor.MiddleLeft, false, true);
+        var (balls, modules, floors) = e.d.Stats();
+        Label(tl, $"Palle {balls}  ·  Moduli {modules}  ·  Piani {floors}", 20, new Color(1, 1, 1, 0.6f), new Vector2(30, y - 32), new Vector2(800, 30), TextAnchor.MiddleLeft, false, true);
 
         var tr = Corner(full, new Vector2(1, 1));
-        foreach (var b in Bar(tr, new Vector2(-568, -55), new Vector2(148, 64), 10, ("▶ Prova", accent, Ink, e.Playtest), ("Salva", Glass, White, () => e.Save()),
-            ("Copia", Glass, White, e.CopyLevel), ("Incolla", Glass, White, e.PasteLevel), ("Esporta", Glass, White, e.ExportCurrent),
-            ("Livello…", Glass, White, e.Settings), ("Esci", Glass, White, e.Exit)))
+        bool verified = e.IsVerified;
+        foreach (var b in Bar(tr, new Vector2(-535, -55), new Vector2(160, 64), 10, ("▶ Prova", accent, Ink, e.Playtest),
+                     ("▶ Da qui", e.placingStart ? accent : Glass, e.placingStart ? Ink : White, e.PlaytestHere),
+                     ("Pubblica", verified ? Online : Glass, verified ? Ink : White, e.PublishCurrent), ("Salva", Glass, White, () => e.Save()),
+                     ("Livello…", Glass, White, e.Settings), ("Esci", Glass, White, e.Exit)))
             b.GetComponentInChildren<Text>().fontSize = 24;
+        Label(tr, verified ? "✓ Verificato: si può pubblicare" : "Da verificare: finiscilo con ▶ Prova per pubblicarlo", 20, verified ? Ok : new Color(1, 1, 1, 0.65f),
+            new Vector2(-535, -108), new Vector2(1010, 30), shadow: true);
 
-        // bottom panel
+        // bottom panel: a wooden table rail in the world's colors, diamonds along the top
         var strip = Rect(full, Vector2.zero, Vector2.one);
         strip.anchorMin = Vector2.zero;
         strip.anchorMax = new Vector2(1, 0);
@@ -103,32 +210,88 @@ public partial class GameUI
         strip.sizeDelta = new Vector2(0, 300);
         strip.anchoredPosition = Vector2.zero;
         var bg = strip.gameObject.AddComponent<Image>();
-        bg.color = Panel;
+        bg.color = new Color(theme.darkWood.r * 0.8f, theme.darkWood.g * 0.8f, theme.darkWood.b * 0.8f, 0.96f);
         bg.raycastTarget = true; // clicks on the panel don't paint the table under it
+        var rail = Rect(strip, Vector2.zero, Vector2.one);
+        rail.anchorMin = new Vector2(0, 1);
+        rail.anchorMax = Vector2.one;
+        rail.pivot = new Vector2(0.5f, 0);
+        rail.sizeDelta = new Vector2(0, 18);
+        rail.anchoredPosition = Vector2.zero;
+        rail.gameObject.AddComponent<Image>().color = theme.wood;
         var bc = Corner(full, new Vector2(0.5f, 0));
-        Label(bc, "Sinistro disegna · Shift+trascina rettangolo · Ctrl+clic cancella · P pipetta · Destro trascina sposta la vista · Rotella zoom · Rotella premuta o Alt+sinistro gira · " +
-            "R/Q ruota (anche il pezzo in mano) · PagSu/PagGiù piano · T dall'alto · Home inquadra · 1/2/3 schede · Ctrl+Z/Y", 20, new Color(1, 1, 1, 0.75f), new Vector2(0, 322), new Vector2(1880, 30), shadow: true);
+        for (int k = -5; k <= 5; k++) Diamond(bc, new Vector2(k * 180, 309));
+        Label(bc, "Sinistro disegna · Shift+trascina rettangolo · Ctrl+clic cancella · F secchiello · P pipetta · Destro sposta la vista · Rotella zoom · Rotella premuta o Alt+sinistro gira · " +
+            "R/Q ruota · X specchia il pezzo · G griglia · PagSu/PagGiù piano · T dall'alto · Home inquadra · Ctrl+Z/Y", 19, new Color(1, 1, 1, 0.75f), new Vector2(0, 338), new Vector2(1880, 30), shadow: true);
+
+        // above the panel on the left: the secchiello switch and the last brushes used
+        var fill = SmallBtn(bc, e.fill ? "Secchiello: sì (F)" : "Secchiello (F)", new Vector2(-820, 392), new Vector2(240, 54), e.ToggleFill);
+        fill.GetComponent<Image>().color = e.fill ? accent : new Color(0, 0, 0, 0.55f);
+        fill.GetComponentInChildren<Text>().color = e.fill ? Ink : White;
+        if (e.recent.Count > 0) Label(bc, "Recenti", 20, White, new Vector2(-682, 392), new Vector2(100, 54), TextAnchor.MiddleLeft, true, true);
+        for (int i = 0; i < e.recent.Count; i++)
+        {
+            char rc = e.recent[i];
+            bool on = e.brush == rc;
+            var b = Btn(bc, "", on ? accent : new Color(0, 0, 0, 0.55f), Ink, new Vector2(-560 + i * 66, 392), new Vector2(60, 60), () => e.PickBrush(rc), round);
+            BrushIcon(b.transform, rc, 48, 0);
+        }
 
         var tabs = new[] { ("Costruisci", LevelEditor.Tab.Build), ("Modifica", LevelEditor.Tab.Edit), ("Elimina", LevelEditor.Tab.Delete) };
         for (int i = 0; i < tabs.Length; i++)
         {
             var (s, t) = tabs[i];
             bool on = e.tab == t;
-            Btn(bc, s, on ? accent : Glass, on ? Ink : White, new Vector2(-835, 240 - i * 90), new Vector2(200, 76), () => e.SelectTab(t), round).GetComponentInChildren<Text>().fontSize = 26;
+            var tab = Btn(bc, s, on ? accent : Glass, on ? Ink : White, new Vector2(-835, 240 - i * 90), new Vector2(200, 76), () => e.SelectTab(t), round);
+            tab.GetComponentInChildren<Text>().fontSize = 26;
+            Label(tab.transform, (i + 1).ToString(), 16, on ? Ink : new Color(1, 1, 1, 0.5f), new Vector2(84, 24), new Vector2(24, 24), bold: true); // its key
         }
 
         if (e.tab == LevelEditor.Tab.Build) BuildPalette(bc, e, accent);
         else if (e.tab == LevelEditor.Tab.Edit) EditTools(bc, e, accent);
         else DeleteTools(bc, e, accent);
 
-        // right column: floor, rotation, stacking, column
-        Stepper(bc, "Piano", e.floor.ToString(), new Vector2(760, 240), d => e.ChangeFloor(d));
+        // right column: floor, rotation, cue start aim, stacking, column
+        Stepper(bc, "Piano", e.floor.ToString(), new Vector2(760, 258), d => e.ChangeFloor(d));
         bool oriented = LevelBuilder.IsOriented(e.brush);
-        Stepper(bc, "Rotazione", oriented && e.brush == LevelBuilder.Track && e.tilt != 0 ? (e.tilt > 0 ? "su" : "giù") : oriented ? $"{e.SnappedAngle}°" : e.TurningClip ? "pezzo" : "—", new Vector2(760, 150), d => e.Rotate(d * (e.TurningClip ? 90 : LevelDraft.RotateStep)));
-        SmallBtn(bc, e.stack ? "Sovrapposizione: sì" : "Sovrapposizione: no", new Vector2(760, 82), new Vector2(300, 44), e.ToggleStack)
+        Stepper(bc, "Rotazione", oriented && e.brush == LevelBuilder.Track && e.tilt != 0 ? (e.tilt > 0 ? "su" : "giù") : oriented ? $"{e.SnappedAngle}°" : e.TurningClip ? "pezzo" : "—", new Vector2(760, 192), d => e.Rotate(d * (e.TurningClip ? 90 : LevelDraft.RotateStep)));
+        if (e.brush == LevelBuilder.Cannon) Stepper(bc, "Gittata", $"{e.power} tile", new Vector2(760, 130), d => e.SetPower(e.power + d)); // W / S too
+        else AimSlider(bc, e, new Vector2(760, 130), accent);
+        SmallBtn(bc, e.stack ? "Sovrapposizione: sì" : "Sovrapposizione: no", new Vector2(760, 74), new Vector2(300, 44), e.ToggleStack)
             .GetComponent<Image>().color = e.stack ? accent : Glass;
-        SmallBtn(bc, e.column ? "Colonna piena: sì" : "Colonna piena: no", new Vector2(760, 32), new Vector2(300, 44), e.ToggleColumn)
+        SmallBtn(bc, e.column ? "Colonna piena: sì" : "Colonna piena: no", new Vector2(760, 26), new Vector2(300, 44), e.ToggleColumn)
             .GetComponent<Image>().color = e.column ? accent : Glass;
+    }
+
+    // the brush's 3D icon in a button (nothing until LevelEditor.MakeIcons has rendered it)
+    static void BrushIcon(Transform button, char c, float size, float y)
+    {
+        var icon = LevelEditor.Icon(c);
+        if (!icon) return;
+        var rt = new GameObject("Icon", typeof(RectTransform)).GetComponent<RectTransform>();
+        rt.SetParent(button, false);
+        rt.sizeDelta = Vector2.one * size;
+        rt.anchoredPosition = new Vector2(0, y);
+        var img = rt.gameObject.AddComponent<RawImage>();
+        img.texture = icon;
+        img.raycastTarget = false;
+    }
+
+    // "Stecca 90°  [----o----]": where the cue aims when the level starts, shown live on the table (CueController.AimPreview)
+    void AimSlider(Transform parent, LevelEditor e, Vector2 pos, Color accent)
+    {
+        var label = Label(parent, $"Stecca {e.d.cueAngle}°", 24, new Color(1, 1, 1, 0.75f), pos + new Vector2(-150, 0), new Vector2(140, 56), TextAnchor.MiddleLeft, true);
+        var track = Box(parent, Glass, pos + new Vector2(90, 0), new Vector2(190, 14));
+        track.GetComponent<Image>().raycastTarget = true; // a click on the track jumps there
+        var handle = Box(Rect(track, Vector2.zero, Vector2.zero), accent, Vector2.zero, new Vector2(32, 32), circle);
+        var s = track.gameObject.AddComponent<Slider>();
+        s.handleRect = handle;
+        s.targetGraphic = handle.GetComponent<Image>();
+        s.wholeNumbers = true;
+        s.minValue = 0;
+        s.maxValue = 359;
+        s.SetValueWithoutNotify(e.d.cueAngle);
+        s.onValueChanged.AddListener(v => { label.text = $"Stecca {v:0}°"; e.SetCueAngle((int)v); });
     }
 
     void BuildPalette(Transform bc, LevelEditor e, Color accent)
@@ -152,13 +315,7 @@ public partial class GameUI
             bool on = e.brush == c;
             var pos = new Vector2(-640 + (i % 9) * 140, 168 - (i / 9) * 116);
             var b = Btn(bc, "", on ? accent : Tile, Ink, pos, new Vector2(130, 108), () => e.SetBrush(c), round);
-            var icon = LevelEditor.Icon(c);
-            if (icon)
-            {
-                var img = Rect(b.transform, new Vector2(0, 12), new Vector2(76, 76)).gameObject.AddComponent<RawImage>();
-                img.texture = icon;
-                img.raycastTarget = false;
-            }
+            BrushIcon(b.transform, c, on ? 84 : 76, 12);
             Label(b.transform, label.Replace(" (R)", ""), 17, on ? Ink : White, new Vector2(0, -40), new Vector2(126, 24), bold: true);
         }
     }
@@ -186,7 +343,8 @@ public partial class GameUI
             .horizontalOverflow = HorizontalWrapMode.Wrap; // stays inside the panel
         SmallBtn(bc, "↺ 90°", new Vector2(-610, 45), new Vector2(160, 64), () => e.Rotate(-90));
         SmallBtn(bc, "↻ 90°", new Vector2(-440, 45), new Vector2(160, 64), () => e.Rotate(90));
-        Label(bc, e.TurningClip ? "Ruota il pezzo in mano (R / Q)" : "Ruota il pennello (spinte, rampe, portali, nastri, ventilatori…)", 22, new Color(1, 1, 1, 0.75f), new Vector2(-340, 45), new Vector2(900, 40), TextAnchor.MiddleLeft);
+        SmallBtn(bc, "⇆ Specchia", new Vector2(-250, 45), new Vector2(190, 64), e.Mirror).interactable = e.TurningClip;
+        Label(bc, e.TurningClip ? "Ruota (R / Q) o specchia (X) il pezzo in mano" : "Ruota il pennello (spinte, rampe, portali, nastri, ventilatori…)", 22, new Color(1, 1, 1, 0.75f), new Vector2(-135, 45), new Vector2(700, 40), TextAnchor.MiddleLeft);
     }
 
     void DeleteTools(Transform bc, LevelEditor e, Color accent)
@@ -194,7 +352,7 @@ public partial class GameUI
         var b = Btn(bc, "Gomma", e.brush == ' ' ? accent : Glass, e.brush == ' ' ? Ink : White, new Vector2(-590, 225), new Vector2(260, 76), () => e.SetBrush(' '), round);
         b.GetComponentInChildren<Text>().fontSize = 26;
         SmallBtn(bc, "Svuota livello", new Vector2(-320, 225), new Vector2(260, 76), e.Clear);
-        Label(bc, "Clic o trascina per cancellare tile, moduli e palle (Shift + trascina = rettangolo). Ctrl + clic cancella con qualunque pennello.\n" +
+        Label(bc, "Clic o trascina per cancellare tile, moduli e palle (Shift + trascina = rettangolo, F = tutta l'area unita). Ctrl + clic cancella con qualunque pennello.\n" +
             "Con «Sovrapposizione: sì» la gomma toglie solo il modulo in cima alla pila.", 22, new Color(1, 1, 1, 0.75f), new Vector2(-720, 110), new Vector2(1260, 90), TextAnchor.MiddleLeft)
             .horizontalOverflow = HorizontalWrapMode.Wrap;
     }
@@ -223,13 +381,13 @@ public partial class GameUI
         screen = Page.Editor;
         var dimmer = Box(root, new Color(0, 0, 0, 0.5f), Vector2.zero, Vector2.zero, null);
         dimmer.GetComponent<Image>().raycastTarget = true;
-        const float w = 820, h = 660;
+        const float w = 820, h = 780;
         var card = Box(dimmer, White, Vector2.zero, new Vector2(w, h));
         pop = card;
         popT = 0;
         Label(card, "Impostazioni del livello", 48, Ink, new Vector2(0, h / 2 - 70), new Vector2(w, 70), bold: true);
-        Label(card, "Nome", 28, Grey, new Vector2(-w / 2 + 60, 170), new Vector2(200, 50), TextAnchor.MiddleLeft, true);
-        var field = Input(card, "Nome del livello", new Vector2(90, 170), new Vector2(520, 80), name: true);
+        Label(card, "Nome", 28, Grey, new Vector2(-w / 2 + 60, 210), new Vector2(200, 50), TextAnchor.MiddleLeft, true);
+        var field = Input(card, "Nome del livello", new Vector2(90, 210), new Vector2(520, 80), name: true);
         field.text = e.editName;
         field.onEndEdit.AddListener(e.Rename);
         Background(field);
@@ -240,11 +398,13 @@ public partial class GameUI
             change();
             ShowEditorSettings(e);
         }
-        CardRow(card, 60, "Tiri minimi (corona)", e.d.par > 0 ? e.d.par.ToString() : "nessuna", dlt => Again(() => e.SetPar(e.d.par + dlt)));
-        CardRow(card, -40, "Falli concessi", e.d.fouls.ToString(), dlt => Again(() => e.SetFouls(e.d.fouls + dlt)));
+        CardRow(card, 100, "Tiri minimi (corona)", e.d.par > 0 ? e.d.par.ToString() : "nessuna", dlt => Again(() => e.SetPar(e.d.par + dlt)));
+        CardRow(card, 0, "Falli concessi", e.d.fouls.ToString(), dlt => Again(() => e.SetFouls(e.d.fouls + dlt)));
         int theme = Mathf.Max(0, e.d.theme);
-        CardRow(card, -140, "Colori (mondo)", Worlds.ThemeOf(theme).name, dlt => Again(() => e.SetTheme(theme + dlt)));
-        Label(card, "Obiettivo: mandare in buca la 8.  Corona = finirlo in al massimo «tiri minimi» tiri.", 22, Grey, new Vector2(0, -215), new Vector2(w - 60, 34));
+        CardRow(card, -100, "Colori (mondo)", Worlds.ThemeOf(theme).name, dlt => Again(() => e.SetTheme(theme + dlt)));
+        Label(card, "Obiettivo: mandare in buca la 8.  Corona = finirlo in al massimo «tiri minimi» tiri.", 22, Grey, new Vector2(0, -175), new Vector2(w - 60, 34));
+        Bar(card, new Vector2(0, -245), new Vector2(230, 70), 16, ("Copia testo", Soft, Ink, e.CopyLevel), ("Incolla testo", Soft, Ink, () => { e.PasteLevel(); e.ShowHud(); }),
+            ("Esporta file", Soft, Ink, e.ExportCurrent));
         Btn(card, "Chiudi", Worlds.ThemeOf(0).accent, Ink, new Vector2(0, -h / 2 + 70), new Vector2(260, 80), () => { e.Rename(field.text); e.ShowHud(); }, round);
     }
 
@@ -279,7 +439,7 @@ public partial class GameUI
 
     // ---------- user level results ----------
 
-    public void ShowCustomResults(string name, int shots, int par, int attempts, float seconds, Action again, Action back)
+    public void ShowCustomResults(string name, int shots, int par, int attempts, int lives, float seconds, Action again, Action back)
     {
         Hide();
         var dimmer = Box(root, new Color(0, 0, 0, 0.45f), Vector2.zero, Vector2.zero, null);
@@ -292,13 +452,14 @@ public partial class GameUI
         if (Rules.Crown(shots, par)) CrownOutline(ball);
         Label(card, "Livello completato!", 52, Ink, new Vector2(0, h / 2 - 125), new Vector2(w, 70), bold: true);
         Label(card, name, 28, Grey, new Vector2(0, h / 2 - 175), new Vector2(w, 40));
-        var stats = new[] { (par > 0 ? $"Tiri (corona: {par})" : "Tiri", shots.ToString()), ("Tentativi", attempts.ToString()), ("Tempo", $"{(int)seconds / 60}:{(int)seconds % 60:00}") };
+        var stats = new[] { (par > 0 ? $"Tiri (corona: {par})" : "Tiri", shots.ToString()), ("Vite usate", lives.ToString()), ("Tentativi", attempts.ToString()),
+            ("Tempo", $"{(int)seconds / 60}:{(int)seconds % 60:00}") };
         for (int i = 0; i < stats.Length; i++)
         {
-            var x = (i - 1) * 220f;
-            Box(card, Soft, new Vector2(x, -20), new Vector2(200, 140));
-            Label(card, stats[i].Item2, 60, Ink, new Vector2(x, 0), new Vector2(200, 80), bold: true);
-            Label(card, stats[i].Item1, 24, Grey, new Vector2(x, -60), new Vector2(200, 36));
+            var x = (i - (stats.Length - 1) / 2f) * 175f;
+            Box(card, lives > 0 && i == 1 ? new Color(1f, 0.9f, 0.75f) : Soft, new Vector2(x, -20), new Vector2(165, 140));
+            Label(card, stats[i].Item2, 56, Ink, new Vector2(x, 0), new Vector2(165, 80), bold: true);
+            Label(card, stats[i].Item1, 20, Grey, new Vector2(x, -60), new Vector2(165, 36));
         }
         Btn(card, "Esci", Soft, Ink, new Vector2(-140, -h / 2 + 70), new Vector2(240, 76), back, round);
         Btn(card, "Rigioca", Worlds.ThemeOf(0).accent, Ink, new Vector2(140, -h / 2 + 70), new Vector2(240, 76), again, round);

@@ -69,6 +69,17 @@ public static class Poly
         return res;
     }
 
+    // s intersected with convex counter-clockwise `shape`; the new edges get `cutTag`
+    public static TPoly Keep(TPoly s, List<Vector2> shape, Edge cutTag)
+    {
+        for (int i = 0; i < shape.Count && !s.IsEmpty; i++)
+        {
+            Vector2 p = shape[i], e = shape[(i + 1) % shape.Count] - p;
+            s = Clip(s, p, new Vector2(-e.y, e.x), cutTag);
+        }
+        return s;
+    }
+
     // s minus convex counter-clockwise `hole`, as convex pieces. Edges along the hole get `holeTag`.
     public static List<TPoly> Subtract(TPoly s, List<Vector2> hole, Edge holeTag)
     {

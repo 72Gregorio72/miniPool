@@ -37,10 +37,25 @@ public class LevelEditor : MonoBehaviour
     public char brush = '.';
     public int angle = 90, floor;
     public int tilt; // track piece: 1 = up, -1 = down (W / S), 0 = flat along its angle
+    public int power = (int)PoolPhysics.CannonRange; // cannon brush: landing distance in tiles (W / S, "Gittata")
+    // the angle painted: a cannon also carries its range (LevelBuilder.WithSetting)
+    int PaintAngle => brush == LevelBuilder.Cannon ? LevelBuilder.WithSetting(angle, power) : angle;
+
+    /// <summary>The cannon brush's range (tiles), clamped.</summary>
+    public void SetPower(int v)
+    {
+        power = Mathf.Clamp(v, LevelBuilder.MinCannonRange, LevelBuilder.MaxCannonRange);
+        ShowHud();
+    }
 
     // what gets painted: the track brush tilted up / down is a vertical piece
     char PaintBrush => brush == LevelBuilder.Track && tilt != 0 ? (tilt > 0 ? LevelBuilder.TrackUp : LevelBuilder.TrackDown) : brush;
     public bool stack;
+    public bool fill;   // Secchiello (F): a click paints the whole joined area (LevelDraft.Fill)
+    public bool placingStart; // "Da qui": the next click on the table playtests with the cue ball there
+    bool showGrid = true; // G
+    public readonly List<char> recent = new(); // last brushes used, newest first
+    const int MaxRecent = 6;
     public bool column; // "Colonna piena": what gets painted is full down to what's under it (LevelDraft.column)
     char buildBrush = '.'; // the Build tab's brush, back when you return to it
 
@@ -50,6 +65,7 @@ public class LevelEditor : MonoBehaviour
     const int MaxUndo = 200;
 
     LevelBuilder.Level preview;
+    Vector2Int previewMin; // the preview's cells are relative to this
     GameObject grid, box, arrow;
     Material boxPaint, boxErase, boxSelect;
 
@@ -71,15 +87,29 @@ public class LevelEditor : MonoBehaviour
 
     public bool IsObjectBrush => LevelBuilder.IsObject(brush);
     public IEnumerable<string> Warnings => d.Validate(Goal);
+    /// <summary>The level as it is now has been finished in a playtest: it can be published.</summary>
+    public bool IsVerified => Verified(d.GetText(out _));
 
     void Awake() => enabled = false; // on only while editing
 
     // ---------- list of the user's levels ----------
 
     /// <summary>"Crea livelli": the user's levels (new, edit, play, copy, export, delete, paste, import).</summary>
-    public void ShowList() => ui.ShowMyLevels(Names(), () => Open(null), Open, PlayFromList, CopyFromList, Duplicate, ExportFile, Delete, PasteFromList, Import, OpenFolder, ui.ShowHome);
+    public void ShowList() => ui.ShowMyLevels(this);
 
-    void CopyFromList(string name)
+    /// <summary>Search on the list (names containing it, any case); "" = all.</summary>
+    public string filter = "";
+
+    /// <summary>The level's saved text (null if it can't be read).</summary>
+    public static string Read(string name)
+    {
+        try { return File.ReadAllText(PathOf(name)); }
+        catch (IOException) { return null; }
+    }
+
+    public static System.DateTime SavedAt(string name) => File.GetLastWriteTime(PathOf(name));
+
+    public void CopyFromList(string name)
     {
         var text = Read(name);
         if (text == null) return;
@@ -87,7 +117,7 @@ public class LevelEditor : MonoBehaviour
         ui.Toast($"\"{name}\" copiato negli appunti");
     }
 
-    void PasteFromList()
+    public void PasteFromList()
     {
         var text = GUIUtility.systemCopyBuffer;
         if (string.IsNullOrWhiteSpace(text) || LevelBuilder.ToCells(text, Vector2Int.zero).Count == 0) { ui.Toast("Negli appunti non c'è un livello"); return; }
@@ -101,7 +131,7 @@ public class LevelEditor : MonoBehaviour
         ShowList();
     }
 
-    void Duplicate(string name)
+    public void Duplicate(string name)
     {
         var text = Read(name);
         if (text == null) return;
@@ -110,27 +140,22 @@ public class LevelEditor : MonoBehaviour
         ShowList();
     }
 
-    void PlayFromList(string name)
+    public void PlayFromList(string name)
     {
         var text = Read(name);
         if (text == null) return;
-        game.PlayCustom(text, name, () => { game.BackToMenu(); ShowList(); });
+        game.PlayCustom(text, name, () => { game.BackToMenu(); ShowList(); }, () => Verify(text));
     }
 
-    static string Read(string name)
+    public void Delete(string name)
     {
-        try { return File.ReadAllText(PathOf(name)); }
-        catch (IOException) { return null; }
-    }
-
-    void Delete(string name)
-    {
+        PlayerPrefs.DeleteKey(PubKey(name)); // the online copy stays (Community > Ritira)
         try { File.Delete(PathOf(name)); }
         catch (IOException e) { ui.Toast("Non riesco a eliminarlo: " + e.Message); }
         ShowList();
     }
 
-    void ExportFile(string name)
+    public void ExportFile(string name)
     {
         var text = Read(name);
         if (text != null) Export(name, text);
@@ -146,7 +171,7 @@ public class LevelEditor : MonoBehaviour
         catch (System.Exception e) { ui.Toast("Esportazione non riuscita: " + e.Message); }
     }
 
-    void Import()
+    public void Import()
     {
         string path;
         try { path = FileDialog.Open(); }
@@ -170,20 +195,20 @@ public class LevelEditor : MonoBehaviour
         ShowList();
     }
 
-    static void OpenFolder()
+    public static void OpenFolder()
     {
         Directory.CreateDirectory(Dir);
         Application.OpenURL("file:///" + Dir.Replace('\\', '/'));
     }
 
     // a level name that is a valid file name (the name field already only takes these)
-    static string Clean(string s)
+    public static string Clean(string s)
     {
         s = new string(s.Where(c => char.IsLetterOrDigit(c) || c is ' ' or '-' or '_').Take(24).ToArray()).Trim();
         return s.Length > 0 ? s : "Livello";
     }
 
-    static string Unique(string name)
+    public static string Unique(string name)
     {
         if (!File.Exists(PathOf(name))) return name;
         for (int i = 2; ; i++)
@@ -250,8 +275,29 @@ public class LevelEditor : MonoBehaviour
     public void Playtest()
     {
         if (!d.All.Contains('0')) { ui.Toast("Metti la bianca prima di provare il livello"); return; }
+        var text = d.GetText(out _);
         End();
-        game.PlayCustom(d.GetText(out _), editName, () => { game.EnterEditor(); Begin(); });
+        game.PlayCustom(text, editName, () => { game.EnterEditor(); Begin(); }, () => Verify(text));
+    }
+
+    /// <summary>"Da qui": the next click on the table playtests with the cue ball moved there (doesn't verify the level).</summary>
+    public void PlaytestHere()
+    {
+        placingStart = !placingStart;
+        if (placingStart) ui.Toast("Clicca sul tavolo dove parte la bianca (Esc annulla)");
+        ShowHud();
+    }
+
+    void PlaytestFrom(Vector2Int at)
+    {
+        placingStart = false;
+        var (real, min) = Snapshot();
+        d.floor = floor;
+        d.PlaceObject(at, '0'); // the cue ball exists once: placing it moves it
+        var text = d.GetText(out _);
+        d.SetText(real, min);
+        End();
+        game.PlayCustom(text, editName, () => { game.EnterEditor(); Begin(); });
     }
 
     // ---------- commands (GameUI.ShowEditor buttons and keys) ----------
@@ -280,7 +326,36 @@ public class LevelEditor : MonoBehaviour
     {
         if (c != brush && d.Moving) d.CancelClip(); // a pick-up never survives a brush change
         brush = c;
-        if (!LevelDraft.IsTool(c) && c != ' ') buildBrush = c;
+        if (!LevelDraft.IsTool(c) && c != ' ')
+        {
+            buildBrush = c;
+            recent.Remove(c);
+            recent.Insert(0, c);
+            if (recent.Count > MaxRecent) recent.RemoveAt(MaxRecent);
+        }
+        ShowHud();
+    }
+
+    /// <summary>A brush from anywhere (recent row, pipetta): its Build category and tab come with it.</summary>
+    public void PickBrush(char c)
+    {
+        tab = Tab.Build;
+        category = CategoryOf(c);
+        SetBrush(c);
+    }
+
+    static int CategoryOf(char c) => LevelDraft.Brushes.Where(b => b.c == c).Select(b => b.category).DefaultIfEmpty(1).First(); // the numbered balls aren't in Brushes
+
+    public void ToggleFill()
+    {
+        fill = !fill;
+        ShowHud();
+    }
+
+    /// <summary>Mirrors the piece in hand left / right (X).</summary>
+    public void Mirror()
+    {
+        d.MirrorClip();
         ShowHud();
     }
 
@@ -306,12 +381,11 @@ public class LevelEditor : MonoBehaviour
             if (d.above.TryGetValue(cell, out var pile) && pile.Count > 0) (c, a) = pile[^1];
             else a = d.angles.GetValueOrDefault(cell, angle);
         }
-        if (LevelBuilder.IsOriented(c)) angle = a;
+        if (LevelBuilder.IsOriented(c)) angle = LevelBuilder.DegOf(a);
+        if (c == LevelBuilder.Cannon) power = Mathf.RoundToInt(LevelBuilder.CannonRangeOf(a, null));
         tilt = c == LevelBuilder.TrackUp ? 1 : c == LevelBuilder.TrackDown ? -1 : 0;
         if (tilt != 0) c = LevelBuilder.Track;
-        tab = Tab.Build;
-        category = LevelDraft.Brushes.Where(b => b.c == c).Select(b => b.category).DefaultIfEmpty(1).First(); // the numbered balls aren't in Brushes
-        SetBrush(c);
+        PickBrush(c);
     }
 
     /// <summary>Shift + click: the topmost thing under the mouse on any floor; if it's an object (ball or module), goes to its floor and picks it (pipetta).</summary>
@@ -364,15 +438,27 @@ public class LevelEditor : MonoBehaviour
     public void Clear()
     {
         Record();
-        var (par, fouls, theme) = (d.par, d.fouls, d.theme); // the settings stay
+        var (par, fouls, theme, aim) = (d.par, d.fouls, d.theme, d.cueAngle); // the settings stay
         d.SetText("", Vector2Int.zero);
-        (d.par, d.fouls, d.theme) = (par, fouls, theme);
+        (d.par, d.fouls, d.theme, d.cueAngle) = (par, fouls, theme, aim);
         Changed();
         ui.Toast("Livello svuotato (Ctrl+Z per annullare)");
     }
 
     public void SetPar(int v) { Record(); d.par = Mathf.Max(0, v); Changed(); }
     public void SetFouls(int v) { Record(); d.fouls = Mathf.Max(0, v); Changed(); }
+    /// <summary>The cue's start aim (HUD slider): poses the preview cue without rebuilding the level; one undo step per drag.</summary>
+    public void SetCueAngle(int v)
+    {
+        if (!aimDrag) Record();
+        aimDrag = true;
+        d.cueAngle = v;
+        dirty = true;
+        version++;
+        if (preview != null) CueController.AimPreview(preview, v);
+    }
+    bool aimDrag; // reset when the mouse button goes up
+
     public void SetTheme(int v) { Record(); d.theme = (v % Worlds.Themes.Length + Worlds.Themes.Length) % Worlds.Themes.Length; Changed(); }
 
     public void Rename(string name)
@@ -423,6 +509,11 @@ public class LevelEditor : MonoBehaviour
         {
             Directory.CreateDirectory(Dir);
             if (renamed && File.Exists(PathOf(levelName))) File.Move(PathOf(levelName), PathOf(name)); // a move keeps a case-only rename too
+            if (renamed && Published(levelName)) // the online copy keeps its old name until it's published again
+            {
+                PlayerPrefs.SetString(PubKey(name), PlayerPrefs.GetString(PubKey(levelName)));
+                PlayerPrefs.DeleteKey(PubKey(levelName));
+            }
             File.WriteAllText(PathOf(name), d.GetText(out _));
         }
         catch (IOException e)
@@ -435,6 +526,146 @@ public class LevelEditor : MonoBehaviour
         ui.Toast("Livello salvato");
         if (enabled && !modal) ShowHud();
         return true;
+    }
+
+    // ---------- verify / publish (Geometry Dash style: only a level its maker has finished goes online) ----------
+
+    // FNV-1a: string.GetHashCode isn't promised to be the same from one run to the next
+    static string Hash(string text)
+    {
+        ulong h = 14695981039346656037;
+        foreach (char c in text) h = (h ^ c) * 1099511628211;
+        return h.ToString("x16");
+    }
+
+    /// <summary>This exact level text has been finished in a playtest (or from the list) on this PC.</summary>
+    public static bool Verified(string text) => text != null && PlayerPrefs.GetInt("MiniPool.verified." + Hash(text)) == 1;
+
+    void Verify(string text)
+    {
+        if (Verified(text)) return;
+        PlayerPrefs.SetInt("MiniPool.verified." + Hash(text), 1);
+        PlayerPrefs.Save();
+        ui.Toast("Livello verificato: ora puoi pubblicarlo!");
+    }
+
+    static string PubKey(string name) => "MiniPool.published." + name;
+
+    /// <summary>The level has been published from this PC (under this name).</summary>
+    public static bool Published(string name) => PlayerPrefs.HasKey(PubKey(name));
+
+    /// <summary>Editor "Pubblica": saves, then publishes the level as it is.</summary>
+    public void PublishCurrent()
+    {
+        if (dirty && !Save()) return;
+        Publish(editName);
+    }
+
+    /// <summary>Puts a saved level on the community, if it's valid and verified.</summary>
+    public async void Publish(string name)
+    {
+        var text = Read(name);
+        if (text == null) return;
+        var check = new LevelDraft();
+        check.SetText(text, Vector2Int.zero);
+        var problem = check.Validate(Goal).FirstOrDefault();
+        if (problem != null) { ui.Toast("Prima sistemalo: " + problem); return; }
+        if (!Verified(text)) { ui.Toast("Prima finisci il livello con ▶ Prova: si pubblica solo un livello finibile"); return; }
+        if (text.Length > Community.MaxText) { ui.Toast("Livello troppo grande per pubblicarlo"); return; }
+        ui.Toast("Pubblico…");
+        try
+        {
+            var e = await Community.Publish(name, text);
+            PlayerPrefs.SetString(PubKey(name), e.id);
+            PlayerPrefs.Save();
+            Sfx.Play(Sfx.Kind.Win, 0.6f);
+            ui.Toast($"«{name}» è nella Community!");
+            if (ui.OnMyLevels) ShowList();
+            else if (enabled && !modal) ShowHud();
+        }
+        catch (System.Exception ex) { ui.Toast("Pubblicazione non riuscita: " + Short(ex)); }
+    }
+
+    static string Short(System.Exception ex) => ex.Message.Length > 80 ? ex.Message[..80] + "…" : ex.Message;
+
+    // ---------- community ----------
+
+    /// <summary>Order of the community list (Community.Sorts key).</summary>
+    public string communitySort = "new";
+    int communityRequest; // a newer request wins: an old answer doesn't redraw over it
+
+    /// <summary>The community's levels (loads them, then draws them).</summary>
+    public async void ShowCommunity()
+    {
+        int request = ++communityRequest;
+        ui.ShowCommunity(this, null);
+        List<Community.Entry> list;
+        try { list = await Community.List(communitySort); }
+        catch (System.Exception ex)
+        {
+            if (request != communityRequest || !ui.OnCommunity) return;
+            ui.Toast("Community non raggiungibile: " + Short(ex));
+            ShowList();
+            return;
+        }
+        if (request == communityRequest && ui.OnCommunity) ui.ShowCommunity(this, list);
+    }
+
+    public void SortCommunity(string key)
+    {
+        communitySort = key;
+        ShowCommunity();
+    }
+
+    // a downloaded level is the server's data: it's checked before it's built, like a pasted one
+    static bool Playable(Community.Entry e) => e.text != null && e.text.Length <= Community.MaxText && LevelBuilder.ToCells(e.text, Vector2Int.zero).Count > 0;
+
+    public async void PlayCommunity(Community.Entry e, List<Community.Entry> list)
+    {
+        if (!Playable(e)) { ui.Toast("Questo livello non si può aprire"); return; }
+        game.PlayCustom(e.text, e.name, () => { game.BackToMenu(); ui.ShowCommunity(this, list); });
+        try { var back = await Community.Played(e.id); e.plays = back.plays; }
+        catch (System.Exception) { } // the play counter isn't worth an error on screen
+    }
+
+    public async void Like(Community.Entry e, List<Community.Entry> list)
+    {
+        try
+        {
+            var back = await Community.Like(e.id);
+            (e.likes, e.liked) = (back.likes, back.liked);
+            if (e.liked) Sfx.Play(Sfx.Kind.Crown, 0.5f);
+            if (ui.OnCommunity) ui.ShowCommunity(this, list);
+        }
+        catch (System.Exception ex) { ui.Toast("Non riesco: " + Short(ex)); }
+    }
+
+    /// <summary>A community level into the user's levels, to play offline or change.</summary>
+    public void SaveCopy(Community.Entry e)
+    {
+        if (!Playable(e)) { ui.Toast("Questo livello non si può aprire"); return; }
+        var name = Unique(Clean(e.name));
+        try
+        {
+            Directory.CreateDirectory(Dir);
+            File.WriteAllText(PathOf(name), e.text);
+            ui.Toast($"Salvato nei tuoi livelli: {name}");
+        }
+        catch (IOException ex) { ui.Toast("Non riesco a salvarlo: " + ex.Message); }
+    }
+
+    public async void Unpublish(Community.Entry e, List<Community.Entry> list)
+    {
+        try
+        {
+            await Community.Unpublish(e.id);
+            list.Remove(e);
+            foreach (var n in Names().Where(n => PlayerPrefs.GetString(PubKey(n)) == e.id)) PlayerPrefs.DeleteKey(PubKey(n));
+            PlayerPrefs.Save();
+            ui.Toast($"«{e.name}» ritirato dalla Community");
+            if (ui.OnCommunity) ui.ShowCommunity(this, list);
+        }
+        catch (System.Exception ex) { ui.Toast("Non riesco: " + Short(ex)); }
     }
 
     // ---------- undo ----------
@@ -486,6 +717,7 @@ public class LevelEditor : MonoBehaviour
             HideHover();
             return;
         }
+        if (aimDrag && !mouse.leftButton.isPressed) { aimDrag = false; ShowHud(); } // the slider's drag ended: the name gets its "*"
         Keys(kb);
         if (!enabled) return; // a key left the editor (playtest, exit)
         bool overUi = EventSystem.current && EventSystem.current.IsPointerOverGameObject();
@@ -526,14 +758,19 @@ public class LevelEditor : MonoBehaviour
             tilt = Mathf.Clamp(tilt + (kb.wKey.wasPressedThisFrame ? 1 : -1), -1, 1);
             ShowHud();
         }
+        if (brush == LevelBuilder.Cannon && !ctrl && (kb.wKey.wasPressedThisFrame || kb.sKey.wasPressedThisFrame)) SetPower(power + (kb.wKey.wasPressedThisFrame ? 1 : -1));
         if (kb.pKey.wasPressedThisFrame) Pick();
+        if (kb.fKey.wasPressedThisFrame && !ctrl) ToggleFill();
+        if (kb.xKey.wasPressedThisFrame && TurningClip) Mirror();
+        if (kb.gKey.wasPressedThisFrame && grid) grid.SetActive(showGrid = !showGrid);
         if (kb.pageUpKey.wasPressedThisFrame) ChangeFloor(1);
         if (kb.pageDownKey.wasPressedThisFrame) ChangeFloor(-1);
         if (kb.tKey.wasPressedThisFrame) pitch = pitch > 85 ? 55 : 89.9f;
         if (kb.homeKey.wasPressedThisFrame) Frame();
         if (kb.escapeKey.wasPressedThisFrame)
         {
-            if (rectStart.HasValue) { rectStart = null; stroke = false; }
+            if (placingStart) { placingStart = false; ShowHud(); }
+            else if (rectStart.HasValue) { rectStart = null; stroke = false; }
             else if (d.clip != null) CancelClip();
             else Exit();
         }
@@ -558,7 +795,7 @@ public class LevelEditor : MonoBehaviour
         if (!kb.ctrlKey.isPressed)
         {
             var move = new Vector3((kb.dKey.isPressed || kb.rightArrowKey.isPressed ? 1 : 0) - (kb.aKey.isPressed || kb.leftArrowKey.isPressed ? 1 : 0), 0,
-                (kb.wKey.isPressed && brush != LevelBuilder.Track || kb.upArrowKey.isPressed ? 1 : 0) - (kb.sKey.isPressed && brush != LevelBuilder.Track || kb.downArrowKey.isPressed ? 1 : 0)); // W / S tilt a track piece
+                (kb.wKey.isPressed && !WsBrush || kb.upArrowKey.isPressed ? 1 : 0) - (kb.sKey.isPressed && !WsBrush || kb.downArrowKey.isPressed ? 1 : 0)); // W / S tilt a track piece, set a cannon's range
             focus += flatRot * move * (distance * 0.8f * Time.unscaledDeltaTime);
         }
         var rot = Quaternion.Euler(pitch, yaw, 0);
@@ -581,6 +818,11 @@ public class LevelEditor : MonoBehaviour
     {
         var left = mouse.leftButton;
         if (Keyboard.current.altKey.isPressed) return; // Alt + left = orbit
+        if (placingStart)
+        {
+            if (left.wasPressedThisFrame && hit) PlaytestFrom(sub);
+            return;
+        }
         if (left.wasPressedThisFrame && hit)
         {
             shiftPick = shift;
@@ -635,10 +877,36 @@ public class LevelEditor : MonoBehaviour
         if (!rectStart.HasValue && lastPaint == (cell, sub)) return;
         lastPaint = (cell, sub);
         var before = strokeSaved ? default : Snapshot();
-        d.column = column;
-        if (!d.Apply(PaintBrush, cell, sub, rectStart, angle, floor, stack, erase)) return;
+        if (!ApplyBrush()) return;
         if (!strokeSaved) { Push(before); strokeSaved = true; }
         Changed();
+        Pop();
+    }
+
+    bool WsBrush => brush is LevelBuilder.Track or LevelBuilder.Cannon;
+
+    bool Filling => fill && !IsObjectBrush && !IsToolBrush && !rectStart.HasValue;
+
+    // the brush where the mouse is: the secchiello fills the joined area, anything else is LevelDraft.Apply
+    bool ApplyBrush()
+    {
+        d.column = column;
+        return Filling ? d.Fill(cell, erase ? ' ' : PaintBrush, PaintAngle, floor, stack) : d.Apply(PaintBrush, cell, sub, rectStart, PaintAngle, floor, stack, erase);
+    }
+
+    // juice of a real paint: cubes of the brush's color hop out, the module just placed bounces, a soft click
+    void Pop()
+    {
+        bool small = IsObjectBrush;
+        var at = small ? new Vector3(sub.x, 0, sub.y) / LevelBuilder.Sub : new Vector3(cell.x, 0, cell.y);
+        at.y = FloorY + 0.05f;
+        var color = erase ? new Color(0.9f, 0.3f, 0.3f)
+            : small ? BallArt.ColorOf(brush == '0' ? 0 : brush == '*' ? BallArt.Grey : brush == 'R' ? 8 : System.Convert.ToInt32(brush.ToString(), 16))
+            : LevelDraft.Brushes.Where(b => b.c == brush).Select(b => b.color).DefaultIfEmpty(Color.white).First();
+        Juice.Dust(at, color);
+        if (preview != null && !erase && !small)
+            foreach (var s in preview.sheets ?? new List<LevelBuilder.Level> { preview }) Juice.Punch(s, cell - previewMin, new Vector3(1.25f, 1.5f, 1.25f));
+        Sfx.Play(erase ? Sfx.Kind.Pocket : Sfx.Kind.Cushion, 0.35f);
     }
 
     // ---------- preview ----------
@@ -653,6 +921,9 @@ public class LevelEditor : MonoBehaviour
         if (d.Empty) return;
         var lv = LevelBuilder.Build(d.GetText(out var min), "EditorLevel");
         lv.root.position = new Vector3(min.x, 0, min.y);
+        previewMin = min;
+        CueController.AimPreview(lv, d.cueAngle);
+        LevelBuilder.CannonMarks(lv);
         preview = lv;
     }
 
@@ -660,21 +931,21 @@ public class LevelEditor : MonoBehaviour
     void ShowHover()
     {
         bool small = IsObjectBrush || d.clip is { fine: true };
-        var key = hit ? $"{(small ? sub : cell)} {rectStart} {PaintBrush} {angle} {floor} {stack} {column} {erase} {version} {d.clip?.GetHashCode()}" : null;
+        bool over = hit && !placingStart; // "Da qui" picks a spot, it doesn't paint
+        var key = over ? $"{(small ? sub : cell)} {rectStart} {PaintBrush} {PaintAngle} {floor} {stack} {column} {erase} {Filling} {version} {d.clip?.GetHashCode()} {d.clip?.min}" : null;
         Box();
         if (key == hoverKey) return;
         // shortcut: the preview rebuilds the whole level, so it waits for the mouse to settle instead of chasing every cell; rebuild only the touched chunk if big levels still stutter
         if (key != pendingKey) { pendingKey = key; pendingAt = Time.unscaledTime; }
         if (key != null && Time.unscaledTime - pendingAt < HoverDelay) return;
         hoverKey = key;
-        if (!hit)
+        if (!over)
         {
             if (ghost) { ghost = false; Rebuild(); }
             return;
         }
         var (real, min) = Snapshot();
-        d.column = column;
-        bool applied = d.Apply(PaintBrush, cell, sub, rectStart, angle, floor, stack, erase);
+        bool applied = ApplyBrush();
         if (applied) Rebuild();
         d.SetText(real, min); // the clip and the pick-up stay
         if (!applied && ghost) Rebuild();
@@ -752,7 +1023,7 @@ public class LevelEditor : MonoBehaviour
         var clip = d.clip;
         bool selecting = IsToolBrush && (clip == null || rectStart.HasValue);
         bool dropping = IsToolBrush && clip != null && !rectStart.HasValue;
-        bool small = dropping ? clip.fine : IsObjectBrush;
+        bool small = placingStart || (dropping ? clip.fine : IsObjectBrush);
         float scale = small ? 1f / LevelBuilder.Sub : 1f;
         var a = small ? sub : dropping ? cell + clip.min : rectStart ?? cell;
         var b = small ? sub : dropping ? cell + clip.max : cell;
@@ -760,10 +1031,13 @@ public class LevelEditor : MonoBehaviour
         var max = (Vector2)Vector2Int.Max(a, b) * scale + Vector2.one * scale / 2;
         float h = small ? 0.6f : 0.5f;
         var mat = erase ? boxErase : selecting ? boxSelect : boxPaint;
+        var tint = mat.color;
+        tint.a = 0.3f + 0.12f * Mathf.Sin(Time.unscaledTime * 6); // breathes: not painted yet
+        mat.color = tint;
         box.transform.position = new Vector3((min.x + max.x) / 2, FloorY + h / 2, (min.y + max.y) / 2);
         box.transform.localScale = new Vector3(max.x - min.x, h, max.y - min.y);
         Plain(box, mat);
-        if (small || erase || IsToolBrush || !LevelBuilder.IsOriented(brush)) return;
+        if (small || erase || IsToolBrush || Filling || !LevelBuilder.IsOriented(brush)) return;
         var dir = LevelBuilder.AngleDir(SnappedAngle);
         arrow.SetActive(true);
         arrow.transform.SetPositionAndRotation(box.transform.position + Vector3.up * (h / 2 + 0.05f) + dir * 0.25f, Quaternion.LookRotation(dir));

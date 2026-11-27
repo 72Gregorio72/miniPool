@@ -50,6 +50,22 @@ public class ModuleTests
         Assert.IsFalse(b.falling || b.airborne);
     }
 
+    [Test] public void Ramp_FastBallFliesOffTheTopOnlyAndDoesNotBounceAfterLanding()
+    {
+        Lane("#0.S...............#", "> 3 1 90\n" + Floors(4, 19, 1, 1) + Floors(4, 19, 0, 1) + Floors(4, 19, 2, 1));
+        var b = lv.balls[0];
+        PoolPhysics.Shoot(b, Vector3.right, 25, 0, 0.4f); // hard: flies off the top
+        bool wasAir = false;
+        for (int i = 0; i < 3000; i++) // 1 ms steps: a landing and a new takeoff are one step apart
+        {
+            PoolPhysics.Simulate(lv, 0.001f);
+            if (b.airborne && !wasAir) // takes off only at the ramp's top edge (x = 3.5), never where it lands further on
+                Assert.Less(b.transform.position.x, 4f, $"took off again at x {b.transform.position.x:0.00}: bounced after landing");
+            wasAir = b.airborne;
+        }
+        Assert.AreEqual(Step + R, b.transform.position.y, 1e-3f, "on the upper floor, not bounced over the rail");
+    }
+
     [Test] public void Ramp_SlowBallRollsBack()
     {
         Lane("#0.S...............#", "> 3 1 90\n" + Floors(4, 19, 1, 1));
@@ -137,17 +153,27 @@ public class ModuleTests
         Assert.AreEqual(4, b.transform.position.x, 1e-3f);
     }
 
+    [Test] public void Manhole_HoldingABall_IsHitBeforeCatchingTheNextOne()
+    {
+        Lane("#0..W.....#", "1 12 3\n"); // the 1 sits in the manhole
+        var (cue, one) = (lv.balls.Find(b => b.number == 0), lv.balls.Find(b => b.number == 1));
+        PoolPhysics.Shoot(cue, Vector3.right, 6, 0, 0.4f);
+        PoolPhysics.Simulate(lv, 3f);
+        Assert.Greater(one.transform.position.x, 5f, "the 1 is knocked out of the manhole");
+        Assert.AreEqual(4, cue.transform.position.x, 1e-3f, "the cue takes its place");
+    }
+
     [Test] public void Gate_BlocksUntilAButtonIsHeld()
     {
         Lane("#0..G.....#");
-        var b = lv.balls[0];
+        var b = lv.balls.Find(x => x.number == 0);
         PoolPhysics.Shoot(b, Vector3.right, 6, 0, 0.4f);
         PoolPhysics.Simulate(lv, 1f);
         Assert.Less(b.transform.position.x, 3.5f, "closed");
         Clean();
 
         Build("###########\n#0..G.....#\n#.......K.#\n###########\n---\n1 24 3\n"); // ball 1 sits on the button
-        b = lv.balls[0];
+        b = lv.balls.Find(x => x.number == 0);
         PoolPhysics.Shoot(b, Vector3.right, 6, 0, 0.4f);
         PoolPhysics.Simulate(lv, 1f);
         Assert.Greater(b.transform.position.x, 4.5f, "open");
@@ -355,6 +381,89 @@ public class ModuleTests
         Assert.AreEqual('.', lv.TileAt(new Vector3(4, R, 0)), "felt under the old bridge");
         Assert.AreEqual(' ', lv.TileAt(new Vector3(7, R, 0)), "the raised cell left floor 0...");
         Assert.IsTrue(lv.WallsNear(new Vector3(7, R, 0)).Exists(w => w.bounds.Contains(new Vector2(7, 0))), "...but is a column a ball bounces off");
+    }
+
+    [Test] public void Vortex_BendsAMovingBallClockwise()
+    {
+        Build("#######\n#.....#\n#.~~~.#\n#.~~~.#\n#.....#\n#..0..#\n#######\n---\n");
+        var b = lv.balls[0];
+        PoolPhysics.Shoot(b, Vector3.forward, 4, 0, 0);
+        float maxX = 0, minX = 0;
+        for (int i = 0; i < 100; i++) // reaches the field at ~0.5 s
+        {
+            PoolPhysics.Simulate(lv, 0.01f);
+            if (b.transform.position.z > 2.6f && b.transform.position.z < 4.4f) { maxX = Mathf.Max(maxX, b.v.x); minX = Mathf.Min(minX, b.v.x); }
+        }
+        Assert.Greater(maxX, 0.5f, "clockwise from above: heading +z it turns toward +x");
+        Assert.AreEqual(0, minX, 1e-3f, "never the other way");
+    }
+
+    [Test] public void VortexCcw_BendsTheOtherWay()
+    {
+        Build("#######\n#.....#\n#.))).#\n#.))).#\n#.....#\n#..0..#\n#######\n---\n");
+        var b = lv.balls[0];
+        PoolPhysics.Shoot(b, Vector3.forward, 4, 0, 0);
+        float minX = 0;
+        for (int i = 0; i < 100; i++) { PoolPhysics.Simulate(lv, 0.01f); minX = Mathf.Min(minX, b.v.x); }
+        Assert.Less(minX, -0.5f, "counter-clockwise from above: heading +z it turns toward -x");
+    }
+
+    [Test] public void Vortex_LeavesABallAtRestAlone()
+    {
+        Build("#####\n#.~.#\n#####\n---\n0 6 3\n");
+        var b = lv.balls[0];
+        PoolPhysics.Simulate(lv, 1f);
+        Assert.AreEqual(Vector3.zero, b.v);
+        Assert.IsFalse(b.IsMoving);
+    }
+
+    // where the ball first lands after going through a cannon at x = 3 aimed at +x, with a block in the way at x = 5
+    float CannonLanding(float speed, int range = 0)
+    {
+        Lane("#0.(.P................#", range > 0 ? $"> 3 1 90 {range}\n" : "> 3 1 90\n");
+        var b = lv.balls[0];
+        PoolPhysics.Shoot(b, Vector3.right, speed, 0, 0);
+        bool flew = false;
+        for (int i = 0; i < 3000; i++)
+        {
+            PoolPhysics.Simulate(lv, 0.001f);
+            if (b.airborne) flew = true;
+            else if (flew) break;
+        }
+        Assert.IsTrue(flew, "the cannon fires it");
+        float x = b.transform.position.x;
+        Clean();
+        return x;
+    }
+
+    [Test] public void Cannon_FiresOverABlockToTheSameSpotWhateverTheSpeed()
+    {
+        float slow = CannonLanding(2), fast = CannonLanding(9);
+        Assert.AreEqual(3 + PoolPhysics.CannonRange, slow, 0.15f);
+        Assert.AreEqual(slow, fast, 0.15f);
+    }
+
+    [Test] public void Cannon_RangeSettingMovesTheLanding()
+    {
+        Assert.AreEqual(3 + 7, CannonLanding(4, 7), 0.15f);
+        Assert.AreEqual(3 + 10, CannonLanding(4, 10), 0.15f);
+    }
+
+    [Test] public void Gate_OnlyItsColorButtonOpensIt()
+    {
+        // red gate (link 0), blue button (link 1) held down by the 1: the gate stays shut
+        Build("###########\n#0..G.....#\n#.......K.#\n###########\n---\n> 8 1 0 1\n1 24 3\n");
+        var b = lv.balls.Find(x => x.number == 0);
+        PoolPhysics.Shoot(b, Vector3.right, 6, 0, 0.4f);
+        PoolPhysics.Simulate(lv, 1f);
+        Assert.Less(b.transform.position.x, 3.5f, "the blue button doesn't open the red gate");
+        Clean();
+
+        Build("###########\n#0..G.....#\n#.......K.#\n###########\n---\n> 4 2 0 1\n> 8 1 0 1\n1 24 3\n"); // both blue
+        b = lv.balls.Find(x => x.number == 0);
+        PoolPhysics.Shoot(b, Vector3.right, 6, 0, 0.4f);
+        PoolPhysics.Simulate(lv, 1f);
+        Assert.Greater(b.transform.position.x, 4.5f, "same color: open");
     }
 
     [Test] public void WindFan_PushesLessFartherAway()

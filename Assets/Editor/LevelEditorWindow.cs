@@ -56,6 +56,9 @@ public class LevelEditorWindow : EditorWindow
     [SerializeField] bool dirty, painting = true;
     [SerializeField] char brush = '#';
     [SerializeField] int boostAngle = 90;
+    [SerializeField] int cannonRange = (int)PoolPhysics.CannonRange; // cannon brush: landing distance in tiles (W / S)
+    // the angle painted: a cannon also carries its range (LevelBuilder.WithSetting)
+    int PaintAngle => brush == LevelBuilder.Cannon ? LevelBuilder.WithSetting(boostAngle, cannonRange) : boostAngle;
     int tilt; // track piece: 1 = up, -1 = down (W / S), 0 = flat
 
     // what gets painted: the track brush tilted up / down is a vertical piece
@@ -69,6 +72,7 @@ public class LevelEditorWindow : EditorWindow
     const char MoveTool = LevelDraft.MoveTool, CopyTool = LevelDraft.CopyTool;
     LevelDraft d = new(); // the level being edited (shared with the in-game editor, LevelEditor)
     GameObject preview;
+    LevelBuilder.Level previewLevel; // the preview's level (the cue slider re-poses its stick)
     Vector2Int? rectStart;
     Vector2 scroll;
 
@@ -214,9 +218,11 @@ public class LevelEditorWindow : EditorWindow
             SceneView.RepaintAll();
             return true;
         }
-        if (e.type == EventType.KeyDown && (e.keyCode == KeyCode.W || e.keyCode == KeyCode.S) && brush == LevelBuilder.Track && !e.control)
+        if (e.type == EventType.KeyDown && (e.keyCode == KeyCode.W || e.keyCode == KeyCode.S) && brush is LevelBuilder.Track or LevelBuilder.Cannon && !e.control)
         {
-            tilt = Mathf.Clamp(tilt + (e.keyCode == KeyCode.W ? 1 : -1), -1, 1);
+            int dir = e.keyCode == KeyCode.W ? 1 : -1;
+            if (brush == LevelBuilder.Cannon) cannonRange = Mathf.Clamp(cannonRange + dir, LevelBuilder.MinCannonRange, LevelBuilder.MaxCannonRange);
+            else tilt = Mathf.Clamp(tilt + dir, -1, 1);
             e.Use();
             if (hovering) ShowHover(true);
             Repaint();
@@ -277,6 +283,15 @@ public class LevelEditorWindow : EditorWindow
             if (p != d.par) { d.par = p; dirty = true; draft = GetText(out draftMin); }
             int fl = Mathf.Max(0, EditorGUILayout.IntField(new GUIContent("Falli concessi", "Quanti falli si possono fare in un tentativo: ogni fallo annulla il tiro invece di ricominciare. Finiti quelli, il fallo dopo fa ricominciare il livello (e i falli tornano tutti). 0 = ogni fallo ricomincia"), d.fouls));
             if (fl != d.fouls) { d.fouls = fl; dirty = true; draft = GetText(out draftMin); }
+            int aim = EditorGUILayout.IntSlider(new GUIContent("Stecca a inizio livello (°)", "Dove mira la stecca quando parte il livello: gradi in senso orario dal lato lontano (90 = verso destra, come senza riga). Si vede sulla bianca nella Scene view"), d.cueAngle, 0, 359);
+            if (aim != d.cueAngle)
+            {
+                d.cueAngle = aim;
+                dirty = true;
+                draft = GetText(out draftMin);
+                if (previewLevel != null && preview) CueController.AimPreview(previewLevel, aim); // re-pose only, no rebuild while dragging
+                SceneView.RepaintAll();
+            }
         }
         bool solid = EditorGUILayout.Toggle(new GUIContent("Colonne piene (tutte)", "Tutto il livello: acceso, ogni casella rialzata è una colonna piena fino a quello che ha sotto (livelli vecchi); spento, nessuna. Per decidere casella per casella: \"Colonna piena sotto\" qui sotto."), d.solid);
         if (solid != d.solid) { d.solid = solid; dirty = true; draft = GetText(out draftMin); }
@@ -321,6 +336,11 @@ public class LevelEditorWindow : EditorWindow
         if (brush == LevelBuilder.Track && tilt != 0) EditorGUILayout.LabelField(tilt > 0 ? "Estensore: su (W / S)" : "Estensore: giù (W / S)", EditorStyles.miniLabel);
         else if (LevelBuilder.IsOriented(brush)) EditorGUILayout.LabelField($"Rotazione: {boostAngle}°" +
             (brush is LevelBuilder.Ramp or LevelBuilder.PlatformTile or LevelBuilder.DiagRail ? $" (usa {(Mathf.RoundToInt(boostAngle / 90f) * 90 % 360 + 360) % 360}°: solo multipli di 90)" : ""), EditorStyles.miniLabel);
+        if (brush == LevelBuilder.Cannon)
+        {
+            int r = EditorGUILayout.IntSlider(new GUIContent("Gittata cannone (W / S)", "Tile dal centro del cannone a dove atterra la palla (la X rossa nella Scene view)"), cannonRange, LevelBuilder.MinCannonRange, LevelBuilder.MaxCannonRange);
+            if (r != cannonRange) { cannonRange = r; if (hovering) ShowHover(true); SceneView.RepaintAll(); }
+        }
         floor = EditorGUILayout.IntSlider("Piano (PagSu / PagGiù)", floor, 0, MaxFloor);
 
         EditorGUILayout.LabelField("Palle singole", EditorStyles.boldLabel);
@@ -423,14 +443,14 @@ public class LevelEditorWindow : EditorWindow
     bool Apply()
     {
         d.column = column;
-        return d.Apply(PaintBrush, hoverCell, hoverSub, rectStart, boostAngle, floor, stack, hoverErase);
+        return d.Apply(PaintBrush, hoverCell, hoverSub, rectStart, PaintAngle, floor, stack, hoverErase);
     }
 
     // rebuilds the preview as if the brush were applied where the mouse is, then puts the real level data back
     void ShowHover(bool force)
     {
         bool small = LevelBuilder.IsObject(brush);
-        var key = $"{(small || d.clip is { fine: true } ? hoverSub : hoverCell)} {rectStart} {PaintBrush} {boostAngle} {floor} {stack} {column} {hoverErase} {d.cells.Count} {d.objects.Count} {dirty} {d.clip?.GetHashCode()}";
+        var key = $"{(small || d.clip is { fine: true } ? hoverSub : hoverCell)} {rectStart} {PaintBrush} {PaintAngle} {floor} {stack} {column} {hoverErase} {d.cells.Count} {d.objects.Count} {dirty} {d.clip?.GetHashCode()}";
         hovering = true;
         if (!force && key == hoverKey) return;
         // shortcut: the preview rebuilds the whole level, so it waits for the mouse to settle (HoverLater) instead of chasing every cell
@@ -549,9 +569,12 @@ public class LevelEditorWindow : EditorWindow
         LevelBuilder.SetTheme(Worlds.ThemeOf(Worlds.WorldOf(level)));
         var lv = LevelBuilder.Build(GetText(out var min), PreviewName);
         lv.root.position = new Vector3(min.x, 0, min.y);
+        if (!EditingPiece) CueController.AimPreview(lv, d.cueAngle);
+        LevelBuilder.CannonMarks(lv);
         foreach (var t in lv.root.GetComponentsInChildren<Transform>(true))
             t.gameObject.hideFlags = HideFlags.DontSave | HideFlags.NotEditable;
         preview = lv.root.gameObject;
+        previewLevel = lv;
         return lv;
     }
 

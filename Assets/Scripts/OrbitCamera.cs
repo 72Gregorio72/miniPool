@@ -3,7 +3,8 @@ using UnityEngine.EventSystems;
 using UnityEngine.InputSystem;
 
 // Orbit around the cue ball: left mouse drag turns (left/right = aim), wheel zooms,
-// arrows fine-turn (Shift = finer), T toggles the top view of the whole table. Ctrl + left drag turns only the camera (the aim stays).
+// arrows fine-turn (Shift = finer), T toggles the top view above the cue ball. Ctrl + left drag turns the camera without moving
+// the aim; the view stays turned (following the aim) until Q puts it back behind the aim.
 // F toggles free flight (WASD move, Q/E down/up, Shift fast, mouse drag look); F again returns to the aim you left.
 public class OrbitCamera : MonoBehaviour
 {
@@ -12,12 +13,14 @@ public class OrbitCamera : MonoBehaviour
     public float yaw = 90, pitch = 15, distance = 6;
     public float followSharpness = 4; // higher = tighter follow of the cue ball
     public bool Free { get; private set; }
+    public bool wholeTable; // top view of the whole table instead of above the ball (8-ball in hand), set before Top
+    const float TopMax = 12; // top view height cap, so big levels don't start miles away
 
     Vector3 pivot;
     bool top;
     float savedPitch, savedDistance, savedYaw, savedFreePitch, blend = 1;
     bool uiPress; // left press that started on a UI button (hint X): no orbit, no cursor lock
-    float look; // camera yaw on top of the aim (Ctrl + left drag); a normal drag glides it back to 0
+    float look; // Ctrl + left drag: extra camera yaw on top of the aim, so the view turns while the aim stays
 
     public Vector3 AimDirection => Quaternion.Euler(0, yaw, 0) * Vector3.forward;
 
@@ -65,13 +68,10 @@ public class OrbitCamera : MonoBehaviour
         {
             if (left && !mouse.rightButton.isPressed)
             {
-                var d = mouse.delta.ReadValue() * (fine ? 0.02f : 0.2f) * GameManager.Sensitivity;
-                if (kb != null && kb.ctrlKey.isPressed) look += d.x;
-                else
-                {
-                    yaw += d.x;
-                    if (look != 0) { look = 0; blend = 0; } // back behind the cue
-                }
+                var raw = mouse.delta.ReadValue();
+                var d = raw * (fine ? 0.02f : 0.2f) * GameManager.Sensitivity;
+                if (kb != null && kb.ctrlKey.isPressed) look += d.x; // turn the view only, the aim stays
+                else yaw += d.x;
                 pitch = Mathf.Clamp(pitch - d.y, 2, 89);
             }
             float scroll = mouse.scroll.ReadValue().y;
@@ -82,9 +82,10 @@ public class OrbitCamera : MonoBehaviour
             float turn = (kb.rightArrowKey.isPressed ? 1 : 0) - (kb.leftArrowKey.isPressed ? 1 : 0);
             yaw += turn * (fine ? 2f : 30f) * dt;
             if (kb.tKey.wasPressedThisFrame) ToggleTop();
+            if (kb.qKey.wasPressedThisFrame && look != 0) { look = 0; blend = 0; } // glide back behind the aim
         }
 
-        var target = top ? table.center : follow;
+        var target = top && wholeTable ? table.center : follow;
         // soft follow: lags a fast-rolling ball a little instead of snapping to it
         pivot = Vector3.Lerp(pivot, target, 1 - Mathf.Exp(-followSharpness * dt));
         var orbitRot = Quaternion.Euler(pitch, yaw + look, 0);
@@ -103,8 +104,6 @@ public class OrbitCamera : MonoBehaviour
         {
             savedYaw = yaw;
             savedFreePitch = pitch;
-            yaw += look; // fly off from where the camera looks
-            look = 0;
         }
         else
         {
@@ -122,7 +121,8 @@ public class OrbitCamera : MonoBehaviour
             savedPitch = pitch;
             savedDistance = distance;
             pitch = 89;
-            distance = Mathf.Max(table.size.x, table.size.z * 1.8f);
+            float whole = Mathf.Max(table.size.x, table.size.z * 1.8f);
+            distance = wholeTable ? whole : Mathf.Min(whole, TopMax);
         }
         else
         {

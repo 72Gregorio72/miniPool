@@ -22,3 +22,4 @@ sotto 11 6 #
 0 2 3
 7 10 12
 tiri 2
+stecca 45

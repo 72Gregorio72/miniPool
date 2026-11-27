@@ -14,8 +14,42 @@ static class ModulePrefabCreator
     {
         EditorApplication.delayCall += () =>
         {
-            if (!EditorApplication.isPlayingOrWillChangePlaymode && !AssetDatabase.IsValidFolder(Folder)) Create();
+            if (EditorApplication.isPlayingOrWillChangePlaymode) return;
+            if (!AssetDatabase.IsValidFolder(Folder)) Create();
+            Refresh();
         };
+    }
+
+    // bump a module's number when its look changes (model or ModuleVisual): its prefab is remade on the next editor load
+    // (changes made to that prefab are lost). The number is kept in the prefab importer's userData.
+    static readonly System.Collections.Generic.Dictionary<string, int> Looks = new()
+    {
+        ["Ice"] = 6, ["Sand"] = 5, ["PortalBlue"] = 4, ["PortalOrange"] = 4, ["Vortex"] = 1,
+    };
+
+    static void Refresh()
+    {
+        bool stale = false;
+        foreach (var (name, v) in Looks)
+        {
+            var imp = AssetImporter.GetAtPath($"{Folder}/{name}.prefab");
+            if (!imp || imp.userData == "look" + v) continue;
+            // its materials too (new colors), unless another prefab uses them
+            var others = Directory.GetFiles(Folder, "*.prefab").Select(p => p.Replace('\\', '/')).Where(p => p != imp.assetPath)
+                .SelectMany(p => AssetDatabase.GetDependencies(p, false)).ToHashSet();
+            var mats = AssetDatabase.GetDependencies(imp.assetPath, false).Where(d => d.StartsWith(MatFolder) && !others.Contains(d)).ToList();
+            if (!AssetDatabase.DeleteAsset(imp.assetPath)) continue;
+            foreach (var m in mats) AssetDatabase.DeleteAsset(m);
+            stale = true;
+        }
+        if (stale) Create();
+        foreach (var (name, v) in Looks)
+        {
+            var imp = AssetImporter.GetAtPath($"{Folder}/{name}.prefab");
+            if (!imp || imp.userData == "look" + v) continue;
+            imp.userData = "look" + v;
+            imp.SaveAndReimport();
+        }
     }
 
     [MenuItem("MiniPool/Rigenera tutti i prefab moduli")]

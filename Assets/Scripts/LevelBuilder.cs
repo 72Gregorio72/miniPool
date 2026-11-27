@@ -251,6 +251,14 @@ public static partial class LevelBuilder
 
     public static int ThemeLine(string text) => NumberLine(text, ThemeTag) - 1;
 
+    // "stecca N" in the object section: the cue's aim when the level starts, degrees clockwise from the far side (90 = toward +x, no line)
+    public const string CueTag = "stecca";
+    public const int DefaultCueAngle = 90;
+
+    public static int CueAngleOf(string text) =>
+        SectionLines(text).Select(f => f.Length == 2 && f[0] == CueTag && int.TryParse(f[1], out int n) ? (n % 360 + 360) % 360 : -1)
+            .Where(n => n >= 0).DefaultIfEmpty(DefaultCueAngle).First();
+
     static int NumberLine(string text, string tag) =>
         SectionLines(text).Select(f => f.Length == 2 && f[0] == tag && int.TryParse(f[1], out int n) ? n : 0).FirstOrDefault(n => n > 0);
 
@@ -258,9 +266,9 @@ public static partial class LevelBuilder
     {
         var angles = new Dictionary<Vector2Int, int>();
         foreach (var f in SectionLines(text))
-            if (f.Length == 4 && BoostChars.IndexOf(char.ToUpperInvariant(f[0][0])) >= 0 &&
+            if (f.Length is 4 or 5 && BoostChars.IndexOf(char.ToUpperInvariant(f[0][0])) >= 0 &&
                 int.TryParse(f[1], out int x) && int.TryParse(f[2], out int z) && int.TryParse(f[3], out int deg))
-                angles[new Vector2Int(x, z)] = deg;
+                angles[new Vector2Int(x, z)] = WithSetting(deg, f.Length == 5 && int.TryParse(f[4], out int s) ? s : 0); // setting: cannon range, gate / button color
         return angles;
     }
 
@@ -268,7 +276,7 @@ public static partial class LevelBuilder
     public const string UnderTag = "sotto";
 
     // modules that stand on the table instead of replacing it: on felt, on a rail or on a bridge's deck
-    public const string OnTopChars = "X><^VJTYIMWKGLQNZPU=@%!&}{";
+    public const string OnTopChars = "X><^VJTYIMWKGLQNZPU=@%!&}{~()";
 
     public static bool OnTop(char c) => OnTopChars.IndexOf(c) >= 0;
 
@@ -294,7 +302,8 @@ public static partial class LevelBuilder
             if (f.Length >= 4 && f[0] == AboveTag && int.TryParse(f[1], out int x) && int.TryParse(f[2], out int z) && Stackable(char.ToUpperInvariant(f[3][0])))
             {
                 char c = char.ToUpperInvariant(f[3][0]);
-                int a = f.Length > 4 && int.TryParse(f[4], out int d) ? d : Mathf.Max(BoostChars.IndexOf(c), 0) * 90;
+                int a = WithSetting(f.Length > 4 && int.TryParse(f[4], out int d) ? d : Mathf.Max(BoostChars.IndexOf(c), 0) * 90,
+                    f.Length > 5 && int.TryParse(f[5], out int s) ? s : 0);
                 if (BoostChars.IndexOf(c) >= 0) c = '>';
                 var k = new Vector2Int(x, z);
                 if (!above.TryGetValue(k, out var pile)) above[k] = pile = new();
@@ -454,7 +463,7 @@ public static partial class LevelBuilder
                 var local = new Vector2Int(x, h - 1 - r);
                 var k = min + local;
                 if (objects != null && IsObject(c)) { objects[k * Sub] = c; c = '.'; }
-                if (angles != null && IsOriented(c))
+                if (angles != null && HasAngle(c))
                 {
                     angles[k] = fileAngles.TryGetValue(local, out int a) ? a : Mathf.Max(BoostChars.IndexOf(c), 0) * 90;
                     if (BoostChars.IndexOf(c) >= 0) c = '>';
@@ -487,7 +496,7 @@ public static partial class LevelBuilder
             for (int x = min.x; x <= max.x; x++) sb.Append(cells.TryGetValue(new Vector2Int(x, z), out var c) ? c : ' ');
             sb.Append('\n');
         }
-        var a = angles?.Where(kv => cells.TryGetValue(kv.Key, out var c) && IsOriented(c)).OrderBy(kv => kv.Key.y).ThenBy(kv => kv.Key.x).ToList();
+        var a = angles?.Where(kv => cells.TryGetValue(kv.Key, out var c) && (IsOriented(c) || (Linked(c) && kv.Value != 0))).OrderBy(kv => kv.Key.y).ThenBy(kv => kv.Key.x).ToList();
         var fl = floors?.Where(kv => kv.Value != 0 && cells.ContainsKey(kv.Key)).OrderBy(kv => kv.Key.y).ThenBy(kv => kv.Key.x).ToList();
         var un = under?.Where(kv => cells.TryGetValue(kv.Key, out var c) && OnTop(c)).OrderBy(kv => kv.Key.y).ThenBy(kv => kv.Key.x).ToList();
         var ab = above?.Where(kv => kv.Value.Count > 0 && cells.TryGetValue(kv.Key, out var c) && PileBase(c)).OrderBy(kv => kv.Key.y).ThenBy(kv => kv.Key.x).ToList();
@@ -499,17 +508,20 @@ public static partial class LevelBuilder
             if (ab != null)
                 foreach (var kv in ab)
                     foreach (var (c, an) in kv.Value)
-                        sb.Append($"{AboveTag} {kv.Key.x - min.x} {kv.Key.y - min.y} {c}{(IsOriented(c) ? " " + an : "")}\n");
+                        sb.Append($"{AboveTag} {kv.Key.x - min.x} {kv.Key.y - min.y} {c}{(HasAngle(c) ? " " + AngleText(an) : "")}\n");
             if (fl != null)
                 foreach (var kv in fl) sb.Append($"= {kv.Key.x - min.x} {kv.Key.y - min.y} {kv.Value}\n");
             if (a != null)
-                foreach (var kv in a) sb.Append($"> {kv.Key.x - min.x} {kv.Key.y - min.y} {kv.Value}\n");
+                foreach (var kv in a) sb.Append($"> {kv.Key.x - min.x} {kv.Key.y - min.y} {AngleText(kv.Value)}\n");
             if (objects != null)
                 foreach (var o in objects.OrderBy(o => o.Key.y).ThenBy(o => o.Key.x))
                     sb.Append($"{o.Value} {o.Key.x - min.x * Sub} {o.Key.y - min.y * Sub}\n");
         }
         return sb.ToString();
     }
+
+    // "<deg>" or "<deg> <setting>" (DegOf / SettingOf)
+    static string AngleText(int a) => SettingOf(a) > 0 ? $"{DegOf(a)} {SettingOf(a)}" : DegOf(a).ToString();
 
     // "felt + rails" brush (editor and build phase): felt on the cell, a rail on every empty cell around it.
     // Painting it over a rail turns that rail into felt, so pieces placed side by side merge into one table.
@@ -538,7 +550,7 @@ public static partial class LevelBuilder
     {
         if (BoostChars.IndexOf(c) >= 0) c = '>';
         if (c is Ramp or PlatformTile or DiagRail or WindFan or Track or Saw) angle = ((Mathf.RoundToInt(angle / 90f) * 90) % 360 + 360) % 360;
-        bool oriented = IsOriented(c);
+        bool oriented = HasAngle(c);
         if (stack && above != null && Stackable(c) && cells.TryGetValue(cell, out var bottom) && (Stackable(bottom) || (bottom == PlatformTile && RidesPlatform(c))))
         {
             if (!above.TryGetValue(cell, out var pile)) pile = new();
@@ -614,10 +626,10 @@ public static partial class LevelBuilder
         {
             var p = placed[kv.Key] = new FloorPlan();
             foreach (var c in kv.Value.cells) p.cells[W(c.Key)] = c.Value;
-            foreach (var a in kv.Value.angles) p.angles[W(a.Key)] = (a.Value + turns * 90) % 360;
+            foreach (var a in kv.Value.angles) p.angles[W(a.Key)] = IsOriented(kv.Value.cells.GetValueOrDefault(a.Key)) ? Turned(a.Value, turns * 90) : a.Value;
             foreach (var u in kv.Value.under) p.under[W(u.Key)] = u.Value;
             foreach (var k in kv.Value.solid) p.solid.Add(W(k));
-            foreach (var ab in kv.Value.above) p.above[W(ab.Key)] = ab.Value.Select(e => (e.c, IsOriented(e.c) ? (e.angle + turns * 90) % 360 : e.angle)).ToList();
+            foreach (var ab in kv.Value.above) p.above[W(ab.Key)] = ab.Value.Select(e => (e.c, IsOriented(e.c) ? Turned(e.angle, turns * 90) : e.angle)).ToList();
         }
         return placed;
     }
@@ -977,24 +989,27 @@ public static partial class LevelBuilder
     static readonly Color AirColor = new(0.85f, 0.95f, 1f);
     public static Material AirMaterial => Mat("Air", AirColor); // fan / wind fan streaks
     static readonly Color BoosterColor = new(1f, 0.55f, 0.12f), ArrowColor = new(1f, 0.93f, 0.55f);
-    static readonly Color PortalBlueColor = new(0.15f, 0.55f, 1f), PortalOrangeColor = new(1f, 0.5f, 0.1f), PortalCoreColor = new(0.9f, 0.97f, 1f);
-    static readonly Color IceColor = new(0.75f, 0.92f, 1f), SandColor = new(0.93f, 0.8f, 0.5f), GrateColor = new(0.25f, 0.27f, 0.3f);
+    static readonly Color PortalBlueColor = new(0.15f, 0.55f, 1f), PortalOrangeColor = new(1f, 0.5f, 0.1f), PortalCoreColor = new(0.03f, 0.04f, 0.1f);
+    static readonly Color PortalBlueGlow = new(0.45f, 0.8f, 1f), PortalBlueSwirl = new(0.6f, 0.9f, 1f), PortalOrangeGlow = new(1f, 0.75f, 0.3f), PortalOrangeSwirl = new(1f, 0.85f, 0.45f);
+    static readonly Color IceColor = new(0.82f, 0.95f, 1f), SandColor = new(0.98f, 0.82f, 0.38f), GrateColor = new(0.25f, 0.27f, 0.3f);
     static readonly Color ButtonColor = new(0.95f, 0.2f, 0.25f), GateColor = new(0.95f, 0.75f, 0.2f), TimedColor = new(0.6f, 0.35f, 0.9f), TimedInvColor = new(0.3f, 0.82f, 0.4f);
     static readonly Color BumperColor = new(1f, 0.35f, 0.6f), BeltColor = new(0.2f, 0.22f, 0.26f), MagnetColor = new(0.85f, 0.15f, 0.15f);
     static readonly Color PlatformColor = new(0.35f, 0.75f, 0.6f);
+    static readonly Color VortexColor = new(0.1f, 0.62f, 0.7f), VortexArmColor = new(0.7f, 1f, 0.95f), VortexDeepColor = new(0.05f, 0.38f, 0.5f), VortexEyeColor = new(0.03f, 0.12f, 0.2f), CannonColor = new(0.2f, 0.22f, 0.28f), CannonBaseColor = new(0.35f, 0.3f, 0.4f),
+        CannonWoodColor = new(0.55f, 0.3f, 0.15f), CannonWheelColor = new(0.4f, 0.2f, 0.1f);
     static readonly Color LampShadeColor = new(0.05f, 0.32f, 0.2f), LampGlowColor = new(1f, 0.86f, 0.55f), BrassColor = new(0.85f, 0.65f, 0.25f);
 
     // Blender material name -> color (Unity's FBX import colors aren't reliable in URP)
     static readonly Dictionary<string, Color> Palette = new()
     {
-        ["Wood"] = Wood, ["DarkWood"] = DarkWood, ["Cushion"] = CushionColor, ["Felt"] = Felt,
+        ["Wood"] = Wood, ["DarkWood"] = DarkWood, ["Cushion"] = CushionColor, ["Felt"] = Felt, ["PocketRim"] = new(0.07f, 0.07f, 0.07f),
         ["CueTip"] = new(0.15f, 0.3f, 0.7f), ["CueFerrule"] = new(0.95f, 0.93f, 0.85f), ["CueWood"] = new(0.85f, 0.7f, 0.45f),
         ["CueButt"] = new(0.08f, 0.05f, 0.04f), ["CueWrap"] = new(0.15f, 0.15f, 0.17f),
         ["Block"] = BlockColor, ["BlockTop"] = BlockTopColor, ["SpikeBase"] = SpikeBaseColor, ["TimedSpikes"] = TimedColor, ["TimedSpikesInv"] = TimedInvColor, ["Metal"] = MetalColor,
         ["FanHousing"] = FanColor, ["FanDuct"] = DuctColor, ["FanBlade"] = BladeColor, ["FanHub"] = HubColor, ["BoosterPlate"] = BoosterColor,
-        ["PortalBlue"] = PortalBlueColor, ["PortalOrange"] = PortalOrangeColor, ["PortalCore"] = PortalCoreColor, ["Ice"] = IceColor, ["Sand"] = SandColor,
+        ["PortalBlue"] = PortalBlueColor, ["PortalOrange"] = PortalOrangeColor, ["PortalCore"] = PortalCoreColor, ["PortalBlueGlow"] = PortalBlueGlow, ["PortalBlueSwirl"] = PortalBlueSwirl, ["PortalOrangeGlow"] = PortalOrangeGlow, ["PortalOrangeSwirl"] = PortalOrangeSwirl, ["Ice"] = IceColor, ["Sand"] = SandColor, ["IceDot"] = new(0.3f, 0.65f, 0.95f), ["SandDot"] = new(0.8f, 0.58f, 0.2f),
         ["Grate"] = GrateColor, ["ButtonCap"] = ButtonColor, ["Gate"] = GateColor, ["TimedWall"] = TimedColor, ["Bumper"] = BumperColor, ["BumperBase"] = BeltColor,
-        ["Belt"] = BeltColor, ["Magnet"] = MagnetColor, ["Platform"] = PlatformColor, ["Stripe"] = new(0.12f, 0.12f, 0.14f),
+        ["Belt"] = BeltColor, ["Magnet"] = MagnetColor, ["Platform"] = PlatformColor, ["Vortex"] = VortexColor, ["VortexArm"] = VortexArmColor, ["VortexDeep"] = VortexDeepColor, ["VortexEye"] = VortexEyeColor, ["CannonBarrel"] = CannonColor, ["CannonBase"] = CannonBaseColor, ["CannonWood"] = CannonWoodColor, ["CannonWheel"] = CannonWheelColor, ["Stripe"] = new(0.12f, 0.12f, 0.14f),
         ["LampShade"] = LampShadeColor, ["LampGlow"] = LampGlowColor, ["Brass"] = BrassColor,
     };
 

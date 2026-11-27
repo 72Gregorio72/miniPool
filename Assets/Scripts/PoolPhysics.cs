@@ -19,12 +19,12 @@ public static class PoolPhysics
     // tipX/tipY: cue tip offset from the ball center in radii (-0.5..0.5); +X right english, +Y follow, -Y draw
     public const float SquirtDeg = 5f;     // squirt: degrees the cue ball leaves the aim line per unit of side tip (2.5° at max english), away from the english
     public const float MaxElevation = 70f; // cue butt raised up to this angle (massé)
-    public const float MinElevation = -35f; // below 0 the cue tilts up and hits from below: jump shot (steep enough to clear a ball, 3D ball contacts)
+    public const float MinElevation = 0f;  // no jump shot: the cue never goes below level
     public const float MuBall = 0.06f;     // ball-ball friction: throw
 
     // elevation: degrees the cue butt is raised. The cue pushes along its own axis at the tip offset, so a raised cue
     // with side english gives spin around an axis along the shot: the cloth then curves the ball toward the english (swerve, massé).
-    // The downward part of the push goes into the cloth (no jump); a negative elevation (cue tilted up, hitting from below) launches the ball.
+    // The downward part of the push goes into the cloth (no jump).
     public static void Shoot(Ball cue, Vector3 dir, float speed, float tipX, float tipY, float elevation = 0)
     {
         dir = Quaternion.Euler(0, -SquirtDeg * tipX, 0) * dir;
@@ -34,11 +34,6 @@ public static class PoolPhysics
         var faceUp = Vector3.Cross(axis, side);                      // "up" on the ball as the cue sees it
         var r = (side * tipX + faceUp * tipY) * R;                   // where the tip hits, from the center
         cue.v = dir * (speed * Mathf.Cos(e));
-        if (e < 0)
-        {
-            cue.v.y = -speed * Mathf.Sin(e);
-            cue.airborne = true; // flies over balls (no ball contacts in the air), lands where it comes down
-        }
         cue.w = Vector3.Cross(r, axis) * (speed * 2.5f / (R * R));  // solid sphere: I = 2/5 m R²
     }
 
@@ -109,11 +104,11 @@ public static class PoolPhysics
         hitPath.Clear();
         var balls = lv.balls;
         var saved = new (Vector3 p, Vector3 v, Vector3 w, bool falling, bool airborne, Vector2Int? cell, bool armed, LevelBuilder.Pocket pocket,
-            float belt, bool onBelt, bool carried, System.Action<Ball> onHit)[balls.Count];
+            float belt, bool onBelt, bool carried, System.Action<Ball> onHit, float loaded, Vector3 launch)[balls.Count];
         for (int i = 0; i < balls.Count; i++)
         {
             var b = balls[i];
-            saved[i] = (b.transform.position, b.v, b.w, b.falling, b.airborne, b.cell, b.boostArmed, b.pocket, b.beltSpeed, b.onBelt, b.carried, b.onCueHit);
+            saved[i] = (b.transform.position, b.v, b.w, b.falling, b.airborne, b.cell, b.boostArmed, b.pocket, b.beltSpeed, b.onBelt, b.carried, b.onCueHit, b.loaded, b.launch);
             b.onCueHit = null;
         }
         float time = lv.time;
@@ -139,8 +134,8 @@ public static class PoolPhysics
             var b = balls[i];
             var s = saved[i];
             b.transform.position = s.p;
-            (b.v, b.w, b.falling, b.airborne, b.cell, b.boostArmed, b.pocket, b.beltSpeed, b.onBelt, b.carried, b.onCueHit) =
-                (s.v, s.w, s.falling, s.airborne, s.cell, s.armed, s.pocket, s.belt, s.onBelt, s.carried, s.onHit);
+            (b.v, b.w, b.falling, b.airborne, b.cell, b.boostArmed, b.pocket, b.beltSpeed, b.onBelt, b.carried, b.onCueHit, b.loaded, b.launch) =
+                (s.v, s.w, s.falling, s.airborne, s.cell, s.armed, s.pocket, s.belt, s.onBelt, s.carried, s.onHit, s.loaded, s.launch);
         }
         lv.time = time;
         UpdateMoving(lv);
@@ -173,15 +168,16 @@ public static class PoolPhysics
     // gates, timed walls and platforms at lv.time (the host's clock on multiplayer clients)
     public static void UpdateMoving(LevelBuilder.Level lv)
     {
-        bool pressed = false;
+        int pressed = 0; // one bit per button color: it lowers the gates of its color
         foreach (var b in lv.balls)
-            pressed |= b.gameObject.activeSelf && !b.falling && !b.airborne && Has(lv.Sheet(b.transform.position).ModulesAt(b.transform.position), 'K', out _);
+            if (b.gameObject.activeSelf && !b.falling && !b.airborne && Has(lv.Sheet(b.transform.position).ModulesAt(b.transform.position), 'K', out float link))
+                pressed |= 1 << LevelBuilder.LinkOf(link);
         float time = lv.main.time;
         foreach (var sheet in lv.main.sheets) // a button opens the gates of every floor
         {
             foreach (var m in sheet.movers)
             {
-                bool up = m.timed ? TimedUp(time, m.period, m.inverted) : !pressed;
+                bool up = m.timed ? TimedUp(time, m.period, m.inverted) : (pressed & 1 << m.link) == 0;
                 m.rose = up && !m.up;
                 m.up = up;
             }
@@ -264,12 +260,33 @@ public static class PoolPhysics
         {
             if (!b.gameObject.activeSelf || predict && Resting(b)) continue;
             var p = b.transform.position;
+            if (b.loaded > 0) // inside a cannon's barrel: still and hidden, then out of the muzzle
+            {
+                b.loaded -= dt;
+                if (b.loaded > 0) continue;
+                b.loaded = 0;
+                var flat = new Vector3(b.launch.x, 0, b.launch.z).normalized;
+                p += (flat * Mathf.Cos(CannonElevation * Mathf.Deg2Rad) + Vector3.up * Mathf.Sin(CannonElevation * Mathf.Deg2Rad)) * (CannonHalf - CannonInside);
+                b.transform.position = p;
+                b.v = b.launch;
+                b.w = new Vector3(b.v.z / R, 0, -b.v.x / R);
+                b.airborne = true;
+                if (!predict && b.cell is Vector2Int gun)
+                {
+                    Sfx.Play(Sfx.Kind.Cannon, 0.9f);
+                    var at = top.Sheet(p);
+                    Juice.Punch(at, gun, new Vector3(1.08f, 0.9f, 1.08f));
+                    if (at.modules.TryGetValue(gun, out var go) && go && go.TryGetComponent(out CannonModule cm)) cm.Fire();
+                    Juice.Puff(p, flat);
+                }
+                continue;
+            }
             lv = top.Sheet(p);
             b.onBelt = false;
             if (!b.falling && !b.airborne)
             {
                 var ground = lv.GroundAt(p);
-                float launch = RampLaunch(lv, b, p);
+                float launch = RampLaunch(lv, b, p, dt);
                 if (ground == null)
                 {
                     b.pocket = lv.PocketAt(p);
@@ -335,12 +352,12 @@ public static class PoolPhysics
         for (int i = 0; i < balls.Count; i++)
         {
             var a = balls[i];
-            if (!a.gameObject.activeSelf || a.falling) continue;
-            // on the cloth: 2D contacts; a flying ball (jump, fan) hits what it meets in 3D (BallBall), and flies over what is lower
+            if (!a.gameObject.activeSelf || a.falling || a.loaded > 0) continue; // in a barrel: nothing touches it
+            // on the cloth: 2D contacts; a flying ball (fan, ramp) hits what it meets in 3D (BallBall), and flies over what is lower
             for (int j = i + 1; j < balls.Count; j++)
             {
                 var c = balls[j];
-                if (c.gameObject.activeSelf && !c.falling && Rules.Collide(a.number, a.owner, c.number, c.owner)
+                if (c.gameObject.activeSelf && !c.falling && c.loaded <= 0 && Rules.Collide(a.number, a.owner, c.number, c.owner)
                     && (a.airborne || c.airborne || Mathf.Abs(a.transform.position.y - c.transform.position.y) < R)) // different floors: no contact
                 {
                     float hit = BallBall(a, c);
@@ -382,6 +399,16 @@ public static class PoolPhysics
     // ramp: rolling ball (5/7 of g) on a slope of FloorStep per tile; horizontal part of the acceleration
     static readonly float RampAccel = G * 5 / 7 * LevelBuilder.FloorStep / (1 + LevelBuilder.FloorStep * LevelBuilder.FloorStep);
 
+    // vortex: every moving ball on it bends clockwise (from above) on a circle this big, whatever its speed: one tile = a 90° bend,
+    // two rows = a U-turn one lane over
+    public const float VortexRadius = 0.5f;
+    // cannon: the arc's landing distance (tiles) and peak above the felt; over a 1-high block with room to spare
+    public const float CannonRange = 4f, CannonHeight = 1.6f;
+    // the cannon's barrel (LevelBuilder.ModuleVisual uses the same numbers): pivot above the felt, elevation, half its length;
+    // a loaded ball waits CannonLoad s CannonInside along the axis from the pivot (hidden in it), then leaves from the muzzle
+    public static readonly Vector3 CannonPivot = new(0, 0.5f, 0);
+    public const float CannonElevation = 35f, CannonHalf = 0.45f, CannonInside = 0.1f, CannonLoad = 0.35f;
+
     public const float RampJumpSpeed = 3f; // ramp: uphill speed above which the ball leaves the top flying instead of staying on the ground
 
     static void Lift(LevelBuilder.Level lv, LevelBuilder.Mover m)
@@ -396,8 +423,8 @@ public static class PoolPhysics
     }
 
     // a ball leaving a ramp through its top edge keeps the vertical speed of the climb (slope FloorStep per tile);
-    // 0 = not leaving a ramp's top, too slow, or the next cell is the same ramp going on up
-    static float RampLaunch(LevelBuilder.Level lv, Ball b, Vector3 p)
+    // 0 = not leaving a ramp's top, too slow, the next cell is the same ramp going on up, or landing after the hop
+    static float RampLaunch(LevelBuilder.Level lv, Ball b, Vector3 p, float dt)
     {
         if (b.cell is not Vector2Int from) return 0;
         var c = LevelBuilder.Level.CellOf(p);
@@ -408,6 +435,8 @@ public static class PoolPhysics
         var d = LevelBuilder.AngleDir(angle);
         float along = Vector3.Dot(new Vector3(b.v.x, 0, b.v.z), d);
         if (along < RampJumpSpeed || Vector2.Dot(c - from, new Vector2(d.x, d.z)) < 0.5f) return 0;
+        // b.cell is still the ramp when the hop lands (it only updates on the ground): only the step that crosses the top edge launches
+        if (Vector2.Dot(new Vector2(p.x - from.x, p.z - from.y), new Vector2(d.x, d.z)) - 0.5f > along * dt + 0.01f) return 0;
         if (lv.TileAt(p) == LevelBuilder.Ramp && Mathf.Approximately(lv.AngleAt(c), angle)) return 0;
         return along * LevelBuilder.FloorStep;
     }
@@ -470,13 +499,55 @@ public static class PoolPhysics
             if (dist < 0.6f) b.v *= 1 - 4 * dt;                              // damped near it, so the ball settles
         }
 
+        bool cw = Has(felt, LevelBuilder.Vortex, out _);
+        if (cw || Has(felt, LevelBuilder.VortexCcw, out _)) // turns velocity and spin together: a rolling ball stays rolling, only its way bends
+        {
+            var vortex = lv.ModuleAt<VortexModule>(c);
+            float speed = new Vector2(b.v.x, b.v.z).magnitude;
+            var turn = Quaternion.Euler(0, (cw ? 1 : -1) * speed / (vortex ? vortex.radius : VortexRadius) * dt * Mathf.Rad2Deg, 0);
+            b.v = turn * b.v;
+            b.w = turn * b.w;
+        }
+
         bool entered = b.cell.HasValue && b.cell.Value != c;
         b.cell = c;
         var h = new Vector3(b.v.x, 0, b.v.z);
         var boost = Vector3.zero;
         foreach (var f in felt)
             if (LevelBuilder.BoostChars.IndexOf(f.c) >= 0) boost = LevelBuilder.AngleDir(f.angle);
-        if (entered) b.boostArmed = boost != Vector3.zero;
+        bool cannon = Has(felt, LevelBuilder.Cannon, out float cannonAngle);
+        bool manhole = Has(felt, 'W', out _);
+        if (entered) b.boostArmed = boost != Vector3.zero || cannon || manhole;
+        // cannon: armed on entering like a booster; at the center it fires the ball in a fixed arc, whatever its speed
+        if (cannon && boost == Vector3.zero && b.boostArmed && Vector3.Dot(new Vector3(p.x - c.x, 0, p.z - c.y), h) >= 0)
+        {
+            b.boostArmed = false;
+            var set = lv.ModuleAt<CannonModule>(c);
+            float baseRange = set ? set.range : CannonRange, range = LevelBuilder.CannonRangeOf(cannonAngle, set);
+            float height = (set ? set.height : CannonHeight) * Mathf.Max(1, range / baseRange); // a longer shot goes higher too, so it still clears what's near
+            // loaded into the barrel (Step fires it after CannonLoad s): out of the muzzle, high up and a bit ahead,
+            // on an arc that peaks `height` above the felt and lands `range` tiles from the cannon's center, on this floor
+            var d = LevelBuilder.AngleDir(cannonAngle);
+            float elev = CannonElevation * Mathf.Deg2Rad;
+            var muzzle = CannonPivot + new Vector3(0, Mathf.Sin(elev), Mathf.Cos(elev)) * CannonHalf; // center of the ball there, from the felt
+            float h0 = muzzle.y - R, vy = Mathf.Sqrt(2 * G * Mathf.Max(height - h0, 0.05f)), flight = vy / G + Mathf.Sqrt(2 * height / G);
+            b.launch = d * ((range - muzzle.z) / flight) + Vector3.up * vy;
+            var inside = CannonPivot + new Vector3(0, Mathf.Sin(elev), Mathf.Cos(elev)) * CannonInside;
+            p = new Vector3(c.x, p.y - R, c.y) + d * inside.z + Vector3.up * inside.y;
+            b.v = b.w = Vector3.zero;
+            b.loaded = CannonLoad;
+            if (!predict) Juice.Punch(lv, c, new Vector3(0.95f, 1.08f, 0.95f)); // gulp
+            return;
+        }
+        // manhole: armed on entering, catches the ball at the center, so a ball already sitting there gets hit first
+        if (manhole && boost == Vector3.zero && b.boostArmed && Vector3.Dot(new Vector3(p.x - c.x, 0, p.z - c.y), h) >= 0)
+        {
+            b.boostArmed = false;
+            if (!predict) { Sfx.Play(Sfx.Kind.Manhole, 0.4f + h.magnitude / 10); Juice.Punch(lv, c, new Vector3(1.1f, 0.6f, 1.1f)); }
+            p = new Vector3(c.x, p.y, c.y);
+            b.v = b.w = Vector3.zero;
+            return;
+        }
         // booster: armed on entering, fires once the ball reaches the center (closest point of its path to it)
         if (b.boostArmed && Vector3.Dot(new Vector3(p.x - c.x, 0, p.z - c.y), h) >= 0)
         {
@@ -496,12 +567,6 @@ public static class PoolPhysics
             b.v.y = Mathf.Max((fan ? fan.jumpRatio : JumpRatio) * h.magnitude, FanMinLift);
             b.airborne = true;
             if (!predict) { Sfx.Play(Sfx.Kind.Fan, 0.5f + h.magnitude / 15); Juice.Punch(lv, c, new Vector3(1.1f, 1.25f, 1.1f)); }
-        }
-        else if (Has(felt, 'W', out _))
-        {
-            if (!predict) { Sfx.Play(Sfx.Kind.Manhole, 0.4f + h.magnitude / 10); Juice.Punch(lv, c, new Vector3(1.1f, 0.6f, 1.1f)); }
-            p = new Vector3(c.x, p.y, c.y); // caught in the manhole
-            b.v = b.w = Vector3.zero;
         }
         else if (blue || orange)
         {

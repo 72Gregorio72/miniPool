@@ -3,12 +3,12 @@ using System.Linq;
 using UnityEngine;
 
 /// <summary>
-/// The world select map: continents printed on the menu table's felt in a lighter tone (the felt is the sea),
-/// built from coarse (longitude, latitude) outlines. Each world is a tournament in a city (Worlds.Theme.city).
+/// The world select map on the menu table's felt (the sea): continents in low parchment relief from coarse (longitude,
+/// latitude) outlines, a compass rose, the tour's route. Each world is a tournament in a city (Worlds.Theme.city).
 /// </summary>
 public static class WorldMap
 {
-    public const float LandHeight = 0.004f;
+    public const float LandHeight = 0.05f; // relief of the continents over the felt
 
     // (lon, lat) outlines, a few points each: low poly on purpose. Antarctica, Baltic, Black and Caspian seas left out.
     public static readonly Vector2[][] Land =
@@ -84,37 +84,161 @@ public static class WorldMap
         return p;
     }
 
-    static Mesh mesh; // triangulated once per session
+    // pedestal under each tournament ball (the world's felt on top, its wood around), the tour's dashed flight arcs
+    const float PedestalTop = LandHeight + 0.07f, PedestalRadius = 0.36f, DashStep = 0.2f, DashLength = 0.11f;
+    static readonly Color Parchment = new(0.95f, 0.87f, 0.68f), Gold = new(1f, 0.78f, 0.3f);
+    static readonly Vector2 CompassAt = new(-28, -36); // South Atlantic
 
-    /// <summary>The continents printed on the felt: one flat mesh just above it (no sides, so no outline), child of `parent`.</summary>
-    public static GameObject Build(Transform parent, Color land)
+    /// <summary>Where tournament `w`'s ball rests: on top of its pedestal over the city (add the ball's radius × scale).</summary>
+    public static Vector3 Pin(int w) => Project(Worlds.ThemeOf(w).city) + Vector3.up * PedestalTop;
+
+    static Mesh land; // extruded once per session
+
+    /// <summary>
+    /// The world map on the felt (the sea), child of `parent`: continents inlaid as a low parchment relief, a compass rose,
+    /// one pedestal per tournament in its world's colors and the tour's route, city to city in world order, as dashed arcs
+    /// in the air: gold up to world `reached` (the last open one), dark after it.
+    /// </summary>
+    public static GameObject Build(Transform parent, Color felt, int reached)
     {
-        if (!mesh)
+        var root = new GameObject("WorldMap").transform;
+        root.SetParent(parent, false);
+        if (!land) land = Extrude(Outlines(), LandHeight);
+        Part(root, "Land", land, LevelBuilder.Mat("MapLand", Color.Lerp(felt, Parchment, 0.92f)), LevelBuilder.Mat("MapCoast", Color.Lerp(felt, Color.black, 0.45f)));
+        Part(root, "Compass", Compass(Project(CompassAt), 0.75f), LevelBuilder.Mat("MapLand", Color.Lerp(felt, Parchment, 0.92f)), LevelBuilder.Mat("MapCoast", Color.Lerp(felt, Color.black, 0.45f)));
+        var dark = LevelBuilder.Mat("MapRouteDark", Color.Lerp(felt, Color.black, 0.2f));
+        var gold = LevelBuilder.Mat("MapRoute", Gold);
+        for (int w = 0; w < Worlds.Themes.Length; w++)
         {
-            var verts = new List<Vector3>();
-            var tris = new List<int>();
-            foreach (var pts in Outlines())
-            {
-                int s0 = verts.Count;
-                verts.AddRange(pts.Select(V));
-                foreach (int i in Triangulate(pts)) tris.Add(s0 + i);
-            }
-            mesh = new Mesh { name = "WorldMap", indexFormat = UnityEngine.Rendering.IndexFormat.UInt32 };
-            mesh.SetVertices(verts);
-            mesh.SetNormals(verts.Select(_ => Vector3.up).ToList());
-            mesh.SetTriangles(tris, 0);
-            mesh.RecalculateBounds();
+            var t = Worlds.ThemeOf(w);
+            var stand = Part(root, "Pedestal", Prism(PedestalRadius, PedestalTop), LevelBuilder.Mat("MapPedestalTop", t.felt), LevelBuilder.Mat("MapPedestal", t.wood));
+            stand.transform.localPosition = Project(t.city);
+            if (w > 0) Route(root, Pin(w - 1), Pin(w), w <= reached ? gold : dark);
         }
-        var go = new GameObject("WorldMap", typeof(MeshFilter), typeof(MeshRenderer));
+        return root.gameObject;
+    }
+
+    // a flight arc of flat dashes from ball top to ball top, higher for longer hops; its shadow on the felt shows the height
+    static void Route(Transform parent, Vector3 a, Vector3 b, Material mat)
+    {
+        a.y = b.y = PedestalTop + Ball.Radius * 2;
+        float len = Vector3.Distance(a, b), h = Mathf.Min(0.07f * len, 0.5f);
+        Vector3 At(float u) => Vector3.Lerp(a, b, u) + Vector3.up * (4 * h * u * (1 - u));
+        float skip = 0.45f / len; // no dashes over the balls themselves
+        int n = Mathf.FloorToInt((len + h) / DashStep);
+        for (int i = 0; i <= n; i++)
+        {
+            float u = (float)i / n;
+            if (u < skip || u > 1 - skip) continue;
+            Vector3 p = At(u), dir = At(u + 0.01f) - At(u - 0.01f);
+            var d = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            Object.DestroyImmediate(d.GetComponent<Collider>());
+            d.name = "Dash";
+            d.transform.SetParent(parent, false);
+            d.transform.SetLocalPositionAndRotation(p, Quaternion.LookRotation(dir));
+            d.transform.localScale = new Vector3(0.07f, 0.03f, DashLength);
+            var r = d.GetComponent<Renderer>();
+            r.sharedMaterial = mat;
+            r.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off; // shadows of crossing arcs read as more routes
+        }
+    }
+
+    static GameObject Part(Transform parent, string name, Mesh mesh, Material top, Material side)
+    {
+        var go = new GameObject(name, typeof(MeshFilter), typeof(MeshRenderer));
         go.transform.SetParent(parent, false);
         go.GetComponent<MeshFilter>().sharedMesh = mesh;
-        var r = go.GetComponent<MeshRenderer>();
-        r.sharedMaterial = LevelBuilder.Mat("MapLand", land);
-        r.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+        go.GetComponent<MeshRenderer>().sharedMaterials = new[] { top, side };
         return go;
     }
 
-    static Vector3 V(Vector2 p) => new(p.x, LandHeight, p.y);
+    // flat-shaded prisms: submesh 0 = the tops at `height`, submesh 1 = the sides from the felt up (none shared: faceted)
+    static Mesh Extrude(Vector2[][] outlines, float height)
+    {
+        var verts = new List<Vector3>();
+        var normals = new List<Vector3>();
+        List<int> tops = new(), sides = new();
+        foreach (var pts in outlines)
+        {
+            int s0 = verts.Count;
+            verts.AddRange(pts.Select(p => new Vector3(p.x, height, p.y)));
+            normals.AddRange(pts.Select(_ => Vector3.up));
+            var tri = Triangulate(pts);
+            for (int i = 0; i < tri.Count; i += 3) tops.AddRange(new[] { s0 + tri[i], s0 + tri[i + 2], s0 + tri[i + 1] }); // clockwise seen from above = front face
+            for (int i = 0; i < pts.Length; i++)
+            {
+                Vector2 p = pts[i], q = pts[(i + 1) % pts.Length];
+                var n = new Vector3(q.y - p.y, 0, p.x - q.x).normalized; // outward of a counter-clockwise outline
+                int k = verts.Count;
+                verts.AddRange(new[] { new Vector3(p.x, 0, p.y), new Vector3(q.x, 0, q.y), new Vector3(q.x, height, q.y), new Vector3(p.x, height, p.y) });
+                normals.AddRange(new[] { n, n, n, n });
+                sides.AddRange(new[] { k, k + 2, k + 1, k, k + 3, k + 2 });
+            }
+        }
+        var mesh = new Mesh { name = "WorldMap", indexFormat = UnityEngine.Rendering.IndexFormat.UInt32, subMeshCount = 2 };
+        mesh.SetVertices(verts);
+        mesh.SetNormals(normals);
+        mesh.SetTriangles(tops, 0);
+        mesh.SetTriangles(sides, 1);
+        mesh.RecalculateBounds();
+        return mesh;
+    }
+
+    // octagon around the origin (8 sides, like every round thing in the game)
+    static Mesh Prism(float r, float h) => Extrude(new[] { Enumerable.Range(0, 8).Select(i => (Vector2)(Quaternion.Euler(0, 0, 22.5f + 45 * i) * Vector2.right * r)).ToArray() }, h);
+
+    // eight-point compass rose, each point split in a light and a dark half (submesh 0 / 1), lying just on the felt
+    static Mesh Compass(Vector3 c, float r)
+    {
+        var verts = new List<Vector3>();
+        List<int> light = new(), dark = new();
+        for (int i = 0; i < 8; i++)
+        {
+            float a = i * 45 * Mathf.Deg2Rad, len = i % 2 == 0 ? r : r * 0.55f, side = len * 0.22f;
+            var tip = new Vector3(Mathf.Sin(a), 0, Mathf.Cos(a));
+            var across = new Vector3(tip.z, 0, -tip.x);
+            Vector3 y = Vector3.up * 0.006f, o = c + y;
+            foreach (var (sgn, list) in new[] { (1f, light), (-1f, dark) })
+            {
+                int k = verts.Count;
+                verts.AddRange(new[] { o, c + y + tip * len, c + y + across * side * sgn + tip * side });
+                list.AddRange(sgn > 0 ? new[] { k, k + 1, k + 2 } : new[] { k, k + 2, k + 1 });
+            }
+        }
+        var mesh = new Mesh { name = "Compass", subMeshCount = 2 };
+        mesh.SetVertices(verts);
+        mesh.SetNormals(verts.Select(_ => Vector3.up).ToList());
+        mesh.SetTriangles(light, 0);
+        mesh.SetTriangles(dark, 1);
+        mesh.RecalculateBounds();
+        return mesh;
+    }
+
+    /// <summary>
+    /// The menu camera (rotation rot, vertical fov, aspect) over the map: every tournament in frame, right of the world card
+    /// (the left `CardSide` of the screen), nudged a little toward tournament `w` as it changes. Unchanged if it can't see the felt.
+    /// shortcut: the framing is exact for a camera looking straight down, loose for a tilted one; fit the frustum if the prefab camera tilts a lot.
+    /// </summary>
+    public static (Vector3, Quaternion) CameraOn(int w, Vector3 pos, Quaternion rot, float fov = 60, float aspect = 16 / 9f)
+    {
+        const float CardSide = 0.22f, Margin = 0.9f, Nudge = 0.08f;
+        var fwd = rot * Vector3.forward;
+        if (fwd.y > -0.05f) return (pos, rot);
+        Vector3 right = rot * Vector3.right, up = rot * Vector3.up;
+        right.y = up.y = 0;
+        right.Normalize();
+        up.Normalize();
+        var pins = Enumerable.Range(0, Worlds.Themes.Length).Select(i => Project(Worlds.Themes[i].city)).ToList();
+        float x0 = pins.Min(p => Vector3.Dot(p, right)), x1 = pins.Max(p => Vector3.Dot(p, right));
+        float z0 = pins.Min(p => Vector3.Dot(p, up)), z1 = pins.Max(p => Vector3.Dot(p, up));
+        float tanV = Mathf.Tan(fov * 0.5f * Mathf.Deg2Rad), tanH = tanV * aspect, usable = 2 - 2 * CardSide - 0.08f;
+        float dist = Mathf.Max((x1 - x0 + 2 * Margin) / (usable * tanH), (z1 - z0 + 2 * Margin) / (1.8f * tanV));
+        // the box's center lands in the middle of the part of the screen right of the card
+        float cx = (x0 + x1) / 2 - (CardSide - 0.04f) * tanH * dist, cz = (z0 + z1) / 2;
+        var ground = right * cx + up * cz + (pins[w % pins.Count] - (right * (x0 + x1) / 2 + up * cz)) * Nudge;
+        ground.y = 0;
+        return (ground - fwd * dist, rot);
+    }
 
     /// <summary>Signed area (positive = counter-clockwise).</summary>
     public static float Area(IList<Vector2> p)

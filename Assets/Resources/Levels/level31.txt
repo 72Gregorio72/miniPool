@@ -1,0 +1,11 @@
+##########
+#IIIIIII~#
+#IIIIIIII#
+#XXXXXXXI#
+#IIIIIIII#
+OIIIIIII~#
+##########
+---
+1 6 3
+0 3 15
+tiri 1

@@ -54,18 +54,20 @@ public class LevelSolverTests
             var parts = line.Split('|').Select(s => s.Trim()).ToArray();
             target = Worlds.BallOf(int.Parse(parts[0]));
             var lv = LevelBuilder.Build(Resources.Load<TextAsset>($"Levels/level{int.Parse(parts[0]):00}").text, "trace");
+            var start = new Snapshot(lv);
+            var plan = parts.Skip(1).Select(Shot.Parse).ToList();
             sb.Append(line).Append('\n');
+            bool won = false;
             foreach (var s in parts.Skip(1))
             {
-                var shot = Shot.Parse(s);
-                for (float t = 0; t < shot.wait; t += 0.05f) PoolPhysics.Simulate(lv, 0.05f);
-                shot.wait = 0;
-                sb.Append($"  after wait t={lv.time:F2}: ").Append(string.Join(" ", lv.balls.Select(b => $"{b.number}@{b.transform.position.x:F2},{b.transform.position.y:F2},{b.transform.position.z:F2}")))
-                  .Append(" platforms ").Append(string.Join(" ", lv.platforms.Select(p => $"{p.center} range {p.range}"))).Append('\n');
-                var (restart, win) = Play(lv, shot);
-                sb.Append($"  {s}: restart={restart} win={win} t={lv.time:F1} | ")
-                  .Append(string.Join(" ", lv.balls.Select(b => $"{b.number}@{b.transform.position.x:F2},{b.transform.position.z:F2}"))).Append('\n');
+                var (restart, win) = Play(lv, Shot.Parse(s));
+                won = win;
+                sb.Append($"  {s}: {(restart ? "RESTART" : win ? "WIN" : "ok")} t={lv.time:F1} | ")
+                  .Append(string.Join(" ", lv.balls.Select(b => $"{(b.number == BallArt.Grey ? "*" : b.number.ToString())}@{b.transform.position.x:F2},{b.transform.position.z:F2}{(b.transform.position.y > 0.4f ? $"^{b.transform.position.y:F1}" : "")}"))).Append('\n');
+                if (restart) break;
             }
+            // a winning plan: does it still win with any one shot 10% softer or harder (as the solver demands)?
+            if (won) sb.Append(Robust(lv, start, plan) ? "  ROBUST\n" : "  not robust (a shot 10% softer or harder fails)\n");
             Object.DestroyImmediate(lv.root.gameObject);
         }
         File.WriteAllText("test-results/trace.txt", sb.ToString());

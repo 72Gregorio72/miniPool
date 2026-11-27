@@ -9,7 +9,7 @@ using UnityEngine;
 public class Sfx : MonoBehaviour
 {
     // Boost..Gate = modules (Land = a flying ball touching down), Click..Crown = UI; clips made by Tools/make_sfx.mjs
-    public enum Kind { Ball, Cushion, Cue, Pocket, Boost, Fan, Land, Portal, Bumper, Manhole, Spikes, Magnet, Button, Gate, Click, Win, Fail, Crown }
+    public enum Kind { Ball, Cushion, Cue, Pocket, Boost, Fan, Land, Portal, Bumper, Manhole, Spikes, Magnet, Button, Gate, Click, Win, Fail, Crown, Cannon }
 
     const float SfxVolume = 0.7f, MusicVolume = 0.22f; // music under the ball clicks (0.3 covered them)
     const float Soft = 0.25f;     // below this a hit uses the soft variants
@@ -17,10 +17,10 @@ public class Sfx : MonoBehaviour
     // and those micro-contacts played every few frames buzz like a broken TV
     const float Repeat = 0.15f;
     // seconds kept of each kind (by Kind): the generated clips trail off in hiss that sounds like a broken TV
-    static readonly float[] MaxLength = { 0.3f, 0.6f, 0.65f, 0.5f, 0.45f, 0.4f, 0.25f, 0.5f, 0.35f, 0.4f, 0.4f, 0.35f, 0.15f, 0.4f, 0.1f, 1.4f, 0.7f, 2.3f };
+    static readonly float[] MaxLength = { 0.3f, 0.6f, 0.65f, 0.5f, 0.45f, 0.4f, 0.25f, 0.5f, 0.35f, 0.4f, 0.4f, 0.35f, 0.15f, 0.4f, 0.1f, 1.4f, 0.7f, 2.3f, 0.45f };
     // by Kind (production/audio/sfx-e-musica/sfx-spec.md): loudness in the mix, and random pitch ± % (0 for the tonal ones, in key with the music)
-    static readonly float[] Gain = { 0.85f, 0.75f, 0.8f, 0.8f, 0.6f, 0.6f, 0.65f, 0.6f, 0.7f, 0.65f, 0.7f, 0.6f, 0.6f, 0.65f, 0.5f, 0.7f, 0.45f, 0.8f };
-    static readonly float[] Pitch = { 4, 4, 3, 3, 5, 5, 4, 0, 5, 4, 3, 4, 3, 4, 2, 0, 0, 0 };
+    static readonly float[] Gain = { 0.85f, 0.75f, 0.8f, 0.8f, 0.6f, 0.6f, 0.65f, 0.6f, 0.7f, 0.65f, 0.7f, 0.6f, 0.6f, 0.65f, 0.5f, 0.7f, 0.45f, 0.8f, 0.7f };
+    static readonly float[] Pitch = { 4, 4, 3, 3, 5, 5, 4, 0, 5, 4, 3, 4, 3, 4, 2, 0, 0, 0, 5 };
     static Sfx inst;
     AudioSource[] sources; // one per kind: pitch is per source
     AudioSource music;

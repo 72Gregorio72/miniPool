@@ -25,6 +25,35 @@ public class LevelDraftTests
         Assert.IsFalse(d.cells.ContainsKey(k));
     }
 
+    [Test] public void Gates_TakeTheNextColorAndKeepItInTheText()
+    {
+        var d = Draft();
+        Vector2Int a = new(1, 1), b = new(2, 1), k = new(3, 3);
+        d.Apply('G', a, a * LevelBuilder.Sub, null, 90, 0, false, false);
+        d.Apply('G', b, b * LevelBuilder.Sub, null, 90, 0, false, false);
+        d.Apply('K', k, k * LevelBuilder.Sub, null, 90, 0, false, false);
+        Assert.AreEqual(0, LevelBuilder.LinkOf(d.angles[a]), "first gate red");
+        Assert.AreEqual(1, LevelBuilder.LinkOf(d.angles[b]), "second gate blue");
+        Assert.AreEqual(0, LevelBuilder.LinkOf(d.angles[k]), "first button red");
+        Assert.IsFalse(d.Apply('G', b, b * LevelBuilder.Sub, null, 90, 0, false, false), "painting it again keeps its color");
+        var back = Draft(d.GetText(out _));
+        Assert.AreEqual(1, LevelBuilder.LinkOf(back.angles[b]));
+        Assert.IsTrue(back.Validate(0).Any(s => s.Contains("blu")), "the blue gate has no button");
+    }
+
+    [Test] public void CannonRange_SurvivesTurnAndText()
+    {
+        var d = Draft();
+        var k = new Vector2Int(2, 2);
+        d.Apply(LevelBuilder.Cannon, k, k * LevelBuilder.Sub, null, LevelBuilder.WithSetting(90, 6), 0, false, false);
+        d.Select(LevelDraft.CopyTool, k, k, k * LevelBuilder.Sub);
+        d.RotateClip(1);
+        Assert.AreEqual(LevelBuilder.WithSetting(180, 6), d.clip.angles[Vector2Int.zero]);
+        var back = Draft(d.GetText(out _));
+        Assert.AreEqual(6, LevelBuilder.SettingOf(back.angles[k]));
+        Assert.AreEqual(90, LevelBuilder.DegOf(back.angles[k]));
+    }
+
     [Test] public void ShiftRectangle_PaintsEveryCell()
     {
         var d = Draft();
@@ -52,6 +81,7 @@ public class LevelDraftTests
         d.par = 3;
         d.fouls = 2;
         d.theme = 1;
+        d.cueAngle = 0; // 0 is a real angle, not "no line"
         var text = d.GetText(out var min);
         var back = Draft(text);
         Assert.AreEqual(text, back.GetText(out var min2));
@@ -62,6 +92,9 @@ public class LevelDraftTests
         Assert.AreEqual((3, 2, 1), (back.par, back.fouls, back.theme));
         Assert.AreEqual(1, LevelBuilder.ThemeLine(text));
         Assert.AreEqual(-1, LevelBuilder.ThemeLine(Table));
+        Assert.AreEqual(0, back.cueAngle);
+        Assert.AreEqual(LevelBuilder.DefaultCueAngle, LevelBuilder.CueAngleOf(Table));
+        Assert.AreEqual(270, LevelBuilder.CueAngleOf(Table + "---\nstecca -90\n"));
     }
 
     [Test] public void CopyThenPaste_KeepsSource()
@@ -157,5 +190,44 @@ public class LevelDraftTests
         Assert.AreEqual('1', d.objects[new Vector2Int(36, 15)], "the 8 spot becomes the level's goal ball");
         Assert.AreEqual('8', d.objects[new Vector2Int(18, 15)], "the helper ball swaps with the 8");
         CollectionAssert.IsEmpty(d.Validate(Worlds.BallOf(16)).ToList());
+    }
+
+    [Test] public void Fill_PaintsTheJoinedFelt_NotTheRails()
+    {
+        var d = Draft();
+        Assert.IsTrue(d.Fill(new Vector2Int(2, 2), 'I', 0, 0, false));
+        Assert.AreEqual(9, d.cells.Values.Count(c => c == 'I'), "the 3x3 felt");
+        Assert.AreEqual('#', d.cells[new Vector2Int(0, 0)]);
+        Assert.IsFalse(d.Fill(new Vector2Int(2, 2), 'I', 0, 0, false), "already ice: no change");
+    }
+
+    [Test] public void Fill_EmptyStart_FillsOnlyClosedHoles()
+    {
+        var d = Draft("#####\n#. .#\n#####\n");
+        Assert.IsTrue(d.Fill(new Vector2Int(2, 1), '.', 0, 0, false), "the hole inside the rails");
+        Assert.AreEqual('.', d.cells[new Vector2Int(2, 1)]);
+        var open = Draft("### #\n#...#\n#####\n");
+        Assert.IsFalse(open.Fill(new Vector2Int(3, 2), '.', 0, 0, false), "a gap on the border leaks out: nothing painted");
+    }
+
+    [Test] public void MirrorClip_FlipsCellsAndAngles()
+    {
+        var d = Draft();
+        d.Apply('>', new Vector2Int(1, 2), Vector2Int.zero, null, 90, 0, false, false);
+        d.Apply(LevelBuilder.DiagRail, new Vector2Int(2, 2), Vector2Int.zero, null, 0, 0, false, false);
+        d.Select(LevelDraft.CopyTool, new Vector2Int(1, 2), new Vector2Int(3, 2), Vector2Int.zero);
+        d.MirrorClip();
+        d.Paste(new Vector2Int(2, 1), Vector2Int.zero);
+        Assert.AreEqual('>', d.cells[new Vector2Int(3, 1)], "the boost ends up on the other side");
+        Assert.AreEqual(270, d.angles[new Vector2Int(3, 1)], "right becomes left");
+        Assert.AreEqual(270, d.angles[new Vector2Int(2, 1)], "diagonal rail: far-right corner becomes far-left");
+    }
+
+    [Test] public void Stats_CountsBallsModulesFloors()
+    {
+        var d = Draft(Table + "---\n0 3 3\n8 6 6\n");
+        d.Apply('P', new Vector2Int(2, 2), Vector2Int.zero, null, 0, 0, false, false);
+        d.Apply('.', new Vector2Int(1, 1), Vector2Int.zero, null, 0, 2, false, false);
+        Assert.AreEqual((2, 1, 2), d.Stats());
     }
 }

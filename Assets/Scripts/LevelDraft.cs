@@ -48,6 +48,9 @@ public class LevelDraft
         new("Tombino", 'W', new Color(0.5f, 0.5f, 0.55f), 3),
         new("Calamita", 'Z', new Color(1f, 0.3f, 0.3f), 3),
         new("Ventilatore (R)", LevelBuilder.WindFan, new Color(0.55f, 0.8f, 1f), 3),
+        new("Vortice orario", LevelBuilder.Vortex, new Color(0.3f, 0.85f, 0.9f), 3),
+        new("Vortice antiorario", LevelBuilder.VortexCcw, new Color(0.3f, 0.7f, 0.95f), 3),
+        new("Cannone (R)", LevelBuilder.Cannon, new Color(0.55f, 0.5f, 0.65f), 3),
         new("Nastro (R)", 'N', new Color(0.5f, 0.5f, 0.55f), 4),
         new("Piattaforma", LevelBuilder.PlatformTile, new Color(0.4f, 0.8f, 0.65f), 4),
         new("Sega (R)", LevelBuilder.Saw, new Color(0.85f, 0.85f, 0.9f), 4),           // rides its track like a platform
@@ -72,8 +75,8 @@ public class LevelDraft
         [LevelBuilder.TimedSpikes] = "Spine a tempo: 2 secondi su (la palla muore), 2 giù (si passa). Partono su.",
         [LevelBuilder.TimedSpikesInv] = "Spine a tempo verdi: al contrario delle viola (giù quando loro sono su). Partono giù.",
         ['Q'] = "Respingente: palo tondo che spinge via la palla a ogni urto.",
-        ['K'] = "Pulsante: finché una palla ci sta sopra, tutti i cancelli sono abbassati.",
-        [LevelBuilder.Gate] = "Cancello: muro alto 1, giù solo col pulsante premuto. Se si alza sotto una palla la lancia in alto.",
+        ['K'] = "Pulsante: finché una palla ci sta sopra, i cancelli del suo colore sono abbassati. Il primo è rosso, il secondo blu e così via.",
+        [LevelBuilder.Gate] = "Cancello: muro alto 1, giù solo col pulsante del suo colore premuto. Il primo è rosso, il secondo blu e così via.",
         [LevelBuilder.TimedWall] = "Muro a tempo: 2 secondi su, 2 giù. Parte su.",
         [LevelBuilder.TimedWallInv] = "Muro a tempo verde: al contrario dei viola (giù quando loro sono su). Parte giù.",
         ['J'] = "Ventola: la palla che ci passa sopra salta e scavalca vuoti e palle.",
@@ -86,6 +89,9 @@ public class LevelDraft
         ['Z'] = "Calamita: attira le palle in movimento vicine; se rallentano molto le lascia fermare.",
         [LevelBuilder.WindFan] = "Ventilatore: blocco solido che soffia per 3 tile verso la freccia, fermato da sponde e blocchi.",
         ['N'] = "Nastro: trasporta la palla verso la freccia.",
+        [LevelBuilder.Vortex] = "Vortice: la palla che ci passa sopra curva in senso orario, sempre sullo stesso cerchio: una casella = curva di 90°, due file = inversione a U.",
+        [LevelBuilder.VortexCcw] = "Vortice antiorario: come il vortice, ma la palla curva in senso antiorario.",
+        [LevelBuilder.Cannon] = "Cannone: prende la palla e la spara verso la freccia: atterra sulla X, qualunque sia la sua velocità. Gittata: W / S.",
         [LevelBuilder.PlatformTile] = "Piattaforma mobile: niente tavolo sotto, porta chi ci sta sopra. Segue gli estensori; senza, va dritta sul vuoto.",
         [LevelBuilder.Saw] = "Sega: lama che gira e segue gli estensori; la palla che la tocca muore.",
         [LevelBuilder.Track] = "Estensore: pezzo di percorso per piattaforme e seghe; chi ci arriva gira verso la sua direzione. W / S lo girano in su / giù: la piattaforma sale (scende) all'estensore sopra (sotto).",
@@ -137,6 +143,7 @@ public class LevelDraft
     public int par;    // fewest shots to win the level (crown); 0 = not set
     public int fouls;  // fouls forgiven per run ("falli N"); 0 = a foul restarts
     public int theme = -1; // user levels: world theme ("tema N"), -1 = none (the level's own world)
+    public int cueAngle = LevelBuilder.DefaultCueAngle; // the cue's start aim ("stecca N"), degrees clockwise from the far side
 
     public void SetText(string text, Vector2Int min)
     {
@@ -144,13 +151,15 @@ public class LevelDraft
         par = LevelBuilder.ParOf(text ?? "");
         fouls = LevelBuilder.FoulsOf(text ?? "");
         theme = LevelBuilder.ThemeLine(text ?? "");
+        cueAngle = LevelBuilder.CueAngleOf(text ?? "");
     }
 
-    /// <summary>The level text; extras = the "tiri" / "falli" / "tema" lines (levels, not online pieces).</summary>
+    /// <summary>The level text; extras = the "tiri" / "falli" / "tema" / "stecca" lines (levels, not online pieces).</summary>
     public string GetText(out Vector2Int min, bool extras = true)
     {
         var extra = (par > 0 ? $"{LevelBuilder.ParTag} {par}\n" : "") + (fouls > 0 ? $"{LevelBuilder.FoulsTag} {fouls}\n" : "")
-            + (theme >= 0 ? $"{LevelBuilder.ThemeTag} {theme + 1}\n" : "");
+            + (theme >= 0 ? $"{LevelBuilder.ThemeTag} {theme + 1}\n" : "")
+            + (cueAngle != LevelBuilder.DefaultCueAngle ? $"{LevelBuilder.CueTag} {cueAngle}\n" : "");
         return LevelBuilder.WriteFloors(plans, out min, extras ? extra : "");
     }
 
@@ -262,11 +271,74 @@ public class LevelDraft
             foreach (var kv in clip.objects) r.objects[Turn(kv.Key)] = kv.Value;
             foreach (var kv in clip.under) r.under[Turn(kv.Key)] = kv.Value;
             foreach (var k in clip.solid) r.solid.Add(Turn(k));
-            foreach (var kv in clip.angles) r.angles[Turn(kv.Key)] = (kv.Value + 90) % 360;
-            foreach (var kv in clip.above) r.above[Turn(kv.Key)] = kv.Value.Select(e => (e.c, LevelBuilder.IsOriented(e.c) ? (e.angle + 90) % 360 : e.angle)).ToList();
+            foreach (var kv in clip.angles) r.angles[Turn(kv.Key)] = LevelBuilder.IsOriented(clip.cells.GetValueOrDefault(kv.Key)) ? LevelBuilder.Turned(kv.Value, 90) : kv.Value;
+            foreach (var kv in clip.above) r.above[Turn(kv.Key)] = kv.Value.Select(e => (e.c, LevelBuilder.IsOriented(e.c) ? LevelBuilder.Turned(e.angle, 90) : e.angle)).ToList();
             clip = r;
         }
     }
+
+    /// <summary>Mirrors the clip in hand left / right (X); oriented tiles mirror their angle.</summary>
+    // shortcut: a vortex keeps turning clockwise and a rack keeps growing toward +x (they have no mirrored version), add one if level makers ask
+    public void MirrorClip()
+    {
+        if (clip == null || clip.fine) return;
+        static Vector2Int Flip(Vector2Int k) => new(-k.x, k.y);
+        // degrees clockwise from the far side; a diagonal rail's angle points 45° before its corner
+        static int Mirror(char c, int a) => !LevelBuilder.IsOriented(c) ? a
+            : LevelBuilder.WithSetting(c == LevelBuilder.DiagRail ? 270 - LevelBuilder.DegOf(a) : 360 - LevelBuilder.DegOf(a), LevelBuilder.SettingOf(a));
+        var r = new Clip { single = clip.single, min = new Vector2Int(-clip.max.x, clip.min.y), max = new Vector2Int(-clip.min.x, clip.max.y) };
+        foreach (var kv in clip.cells) r.cells[Flip(kv.Key)] = kv.Value;
+        foreach (var kv in clip.objects) r.objects[Flip(kv.Key)] = kv.Value;
+        foreach (var kv in clip.under) r.under[Flip(kv.Key)] = kv.Value;
+        foreach (var k in clip.solid) r.solid.Add(Flip(k));
+        foreach (var kv in clip.angles) r.angles[Flip(kv.Key)] = Mirror(clip.cells.GetValueOrDefault(kv.Key), kv.Value);
+        foreach (var kv in clip.above) r.above[Flip(kv.Key)] = kv.Value.Select(e => (e.c, Mirror(e.c, e.angle))).ToList();
+        clip = r;
+    }
+
+    const int MaxFill = 2500;
+
+    /// <summary>
+    /// Secchiello: paints c on every cell joined (by a side) to `start` that holds the same thing, on this floor. An empty start
+    /// fills the hole only if it's closed (it never reaches past the floor's cells). False = nothing changed.
+    /// </summary>
+    public bool Fill(Vector2Int start, char c, int angle, int floor, bool stack)
+    {
+        this.floor = floor;
+        if (cells.Count == 0) return false;
+        bool had = cells.TryGetValue(start, out char from);
+        if (had && from == c) return false;
+        int x0 = cells.Keys.Min(k => k.x), x1 = cells.Keys.Max(k => k.x), z0 = cells.Keys.Min(k => k.y), z1 = cells.Keys.Max(k => k.y);
+        bool Outside(Vector2Int k) => k.x < x0 || k.x > x1 || k.y < z0 || k.y > z1;
+        if (Outside(start)) return false;
+        var region = new List<Vector2Int>();
+        var seen = new HashSet<Vector2Int> { start };
+        var queue = new Queue<Vector2Int>();
+        queue.Enqueue(start);
+        while (queue.Count > 0)
+        {
+            var k = queue.Dequeue();
+            region.Add(k);
+            if (region.Count > MaxFill) return false;
+            foreach (var n in new[] { k + Vector2Int.up, k + Vector2Int.down, k + Vector2Int.left, k + Vector2Int.right })
+            {
+                if (seen.Contains(n)) continue;
+                bool has = cells.TryGetValue(n, out char nc);
+                if (has != had || has && nc != from) continue;
+                if (Outside(n)) return false; // an open hole: it leaks out of the table
+                seen.Add(n);
+                queue.Enqueue(n);
+            }
+        }
+        bool changed = false;
+        foreach (var k in region) changed |= Paint(k, k, c, angle, floor, stack);
+        return changed;
+    }
+
+    /// <summary>Balls (the rack counts one), modules (piles included) and floors of the level, for the editor HUD.</summary>
+    public (int balls, int modules, int floors) Stats() => (All.Count(LevelBuilder.IsObject),
+        plans.Values.Sum(p => p.cells.Values.Count(c => ".#O/".IndexOf(c) < 0 && !LevelBuilder.IsObject(c)) + p.above.Values.Sum(l => l.Count)),
+        plans.Values.Count(p => p.cells.Count > 0));
 
     /// <summary>Drops / pastes the clip at the mouse (Sposta also clears where it came from).</summary>
     public bool Paste(Vector2Int at, Vector2Int sub)
@@ -395,7 +467,7 @@ public class LevelDraft
                     under.Remove(k);
                     continue;
                 }
-                changed |= LevelBuilder.SetTile(cells, angles, k, c, angle, under, above, stack) | Column(k);
+                changed |= LevelBuilder.SetTile(cells, angles, k, c, LevelBuilder.Linked(c) ? LinkAngle(k, c) : angle, under, above, stack) | Column(k);
             }
         if (c == ' ')
             changed |= RemoveObjects(o =>
@@ -404,6 +476,21 @@ public class LevelDraft
                 return t.x >= min.x && t.x <= max.x && t.y >= min.y && t.y <= max.y;
             });
         return changed;
+    }
+
+    /// <summary>The color links (LevelBuilder.LinkOf) of every gate / button `c` of the level, piles included.</summary>
+    public IEnumerable<int> Links(char c) => plans.Values.SelectMany(p => p.cells.Where(kv => kv.Value == c).Select(kv => p.angles.GetValueOrDefault(kv.Key))
+        .Concat(p.above.Values.SelectMany(l => l.Where(e => e.c == c).Select(e => e.angle)))).Select(a => LevelBuilder.LinkOf(a));
+
+    // a gate / button painted on k: the one already there keeps its color, a new one takes the first color no other `c` has (red, blue, ...)
+    int LinkAngle(Vector2Int k, char c)
+    {
+        var (topC, topA) = above.TryGetValue(k, out var pile) && pile.Count > 0 ? pile[^1] : (cells.GetValueOrDefault(k), angles.GetValueOrDefault(k));
+        if (topC == c) return topA;
+        var used = Links(c).ToHashSet();
+        int n = 0;
+        while (used.Contains(n) && n < LevelBuilder.LinkColors.Length - 1) n++;
+        return LevelBuilder.WithSetting(0, n);
     }
 
     /// <summary>What's wrong with the level; goal = the ball to pot (0 = an online piece: no balls needed).</summary>
@@ -418,6 +505,7 @@ public class LevelDraft
         if (goal > 0 && !rack && !all.Contains(BallChars[goal - 1])) yield return $"Manca la palla del livello: la {goal} (obiettivo da mandare in buca).";
         if (!all.Contains('O')) yield return "Nessuna buca.";
         if (all.Contains(LevelBuilder.PortalBlue) != all.Contains(LevelBuilder.PortalOrange)) yield return "Portale senza il suo compagno: servono il blu e l'arancione.";
-        if (all.Contains('G') && !all.Contains('K')) yield return "Cancello senza pulsante: resta sempre chiuso.";
+        foreach (int g in Links('G').Distinct())
+            if (!Links('K').Contains(g)) yield return $"Cancello {LevelBuilder.LinkNames[g]} senza pulsante {LevelBuilder.LinkNames[g]}: resta sempre chiuso.";
     }
 }

@@ -24,7 +24,8 @@ public class Net : IDisposable
     NetworkPipeline reliable, unreliable;
     readonly List<NetworkConnection> conns = new(); // host: player id = index + 1; client: [0] = host
 
-    static async Task SignIn()
+    /// <summary>Unity Services + anonymous sign-in (Relay, Community).</summary>
+    public static async Task SignIn()
     {
         var options = new InitializationOptions();
 #if UNITY_EDITOR

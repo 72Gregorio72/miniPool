@@ -7,13 +7,19 @@ using UnityEngine;
 // the same openings, so the pieces always line up.
 public static partial class LevelBuilder
 {
-    public const float RailHeight = 0.38f, CushionHeight = 0.32f, CushionDepth = 0.2f, FloorThickness = 0.2f, PocketDepth = 0.8f;
+    public const float RailHeight = 0.38f, CushionHeight = 0.32f, CushionDepth = 0.2f, FloorThickness = 0.2f;
+    // the pocket's black bottom sits just above the apron (top at -FloorThickness), else the apron's wood shows in the hole
+    const float PocketDepth = FloorThickness - 0.01f, PocketRim = 0.1f;
 
     // Regulation pockets (WPA, ball = 0.5): side mouth 5"–5.125" ≈ 2.3 balls, jaws 14° off square (104° facing);
     // corner mouth 4.5"–4.625" ≈ 2 balls (CornerMouth·√2 between the nose points), jaws 38° off the rail (142° facing).
     const float SideMouthHalf = 0.57f, SideJawDeg = 14f, SideHoleDepth = 0.52f, SideHoleRadius = 0.47f;
     const float CornerMouth = 0.71f, CornerJawDeg = 38f, CornerHoleOffset = 0.25f, CornerHoleRadius = 0.47f;
     const float OpenHoleRadius = 0.45f, FunnelFront = 0.3f, FunnelLength = 0.8f;
+    // how far into each rail tile beside the pocket the Blender pocket reaches (make_models.py SIDE_ARM / CORNER_ARM)
+    const float SideArm = 0.25f, CornerArm = 0.8f;
+    // ice / sand slab on the felt (their modules and the felt of a pocket or diagonal rail inside an ice / sand field)
+    const float SlabHeight = 0.053f;
 
     public class Wall
     {
@@ -36,6 +42,11 @@ public static partial class LevelBuilder
         public Pocket pk;
         public List<Vector2> circle, funnel, funnelWood; // funnel = null: plain hole in the felt
         public readonly List<Nose> jaws = new();
+        public Vector2Int dir;      // side pocket: toward the felt; corner pocket: toward the felt diagonal
+        public bool corner;
+        public bool modeled; // drawn by the Blender pocket (the pocket tile + the near part of both rail tiles beside it)
+        // rail tiles beside a modeled pocket: the generated rail keeps only the part where Dot(x - p, n) >= 0
+        public readonly List<(Vector2Int tile, Vector2 p, Vector2 n)> clips = new();
     }
 
     // a cushion nose segment; n points from the felt into the rail; y = felt height under it
@@ -43,6 +54,7 @@ public static partial class LevelBuilder
     {
         public Vector2 a, b, n;
         public float y;
+        public Vector2? backB; // a jaw: its rail-side end at b, on the hole's edge (the end is cut flush with the hole)
     }
 
     static readonly Vector2Int[] Dirs = { Vector2Int.right, Vector2Int.left, Vector2Int.up, Vector2Int.down };
@@ -62,22 +74,38 @@ public static partial class LevelBuilder
                     for (int j = 0; j < op.jaws.Count; j++) { var n = op.jaws[j]; n.y = py; op.jaws[j] = n; }
                     openings.Add(op);
                     lv.pockets.Add(op.pk);
-                    Visual("PocketBottom", PrimitiveType.Cylinder, new Vector3(op.pk.center.x, py - PocketDepth, op.pk.center.y),
-                        new Vector3(op.pk.radius * 2, 0.02f, op.pk.radius * 2), Quaternion.identity, Color.black, lv.root);
                 }
+        foreach (var op in openings)
+        {
+            PocketModel(lv, op);
+            if (!op.modeled)
+                Visual("PocketBottom", PrimitiveType.Cylinder, new Vector3(op.pk.center.x, lv.BaseY(op.pk.cell) - PocketDepth, op.pk.center.y),
+                    new Vector3(op.pk.radius * 2, 0.02f, op.pk.radius * 2), Quaternion.identity, Color.black, lv.root);
+        }
+        var zones = new HashSet<Vector2Int>(openings.Where(o => o.modeled).Select(o => o.pk.cell));
+        var clips = openings.SelectMany(o => o.clips).ToLookup(k => k.tile, k => (k.p, k.n));
 
         var felt = new MeshBuilder();
+        var slabs = new Dictionary<char, MeshBuilder> { ['I'] = new(), ['M'] = new() };
         var rubber = new MeshBuilder();
         var wood = new MeshBuilder();
         var liner = new MeshBuilder();
+        var rim = new MeshBuilder(); // black pocket rims on the rails
         var inlay = new MeshBuilder(); // sight diamonds on the rail tops
         var noses = new List<Nose>();
         var woodTops = new List<(TPoly p, float y, float skirt)>();
 
-        // cushion nose a->b (n into the rail), minus the pocket openings
-        void AddNose(Vector2 a, Vector2 b, Vector2 n, float y)
+        // cushion nose a->b (n into the rail), minus the pocket openings and the parts the Blender pockets draw
+        void AddNose(Vector2 a, Vector2 b, Vector2 n, float y, Vector2Int cell)
         {
             var keep = new List<Vector2> { new(0, 1) };
+            foreach (var (p, cn) in clips[cell])
+            {
+                float da = Vector2.Dot(a - p, cn), db = Vector2.Dot(b - p, cn);
+                if (da < 0 && db < 0) keep.Clear();
+                else if (da < 0) keep = Cut(keep, new Vector2(0, da / (da - db)));
+                else if (db < 0) keep = Cut(keep, new Vector2(da / (da - db), 1));
+            }
             foreach (var o in openings)
             {
                 if (o.funnel != null) keep = Cut(keep, Poly.Inside(a, b, o.funnel));
@@ -106,11 +134,30 @@ public static partial class LevelBuilder
                 var feltSquare = Poly.Square(cell, Side);
                 var feltPieces = new List<TPoly> { diag ? Poly.Clip(feltSquare, cell + g * CushionDepth, -g, Edge.Internal) : feltSquare };
                 foreach (var o in openings) feltPieces = Poly.Subtract(feltPieces, o.circle, Edge.Hole);
+                // a pocket or diagonal rail in an ice / sand field shows that surface, not felt
+                // shortcut: only the look, the physics there stays felt; add a real surface if levels need it
+                char surface = c == 'O' || diag ? SlabAround(lv, cell) : '.';
+                var surf = surface == '.' ? felt : slabs[surface];
+                float fy = surface == '.' ? y : y + SlabHeight;
                 foreach (var p in feltPieces)
                 {
-                    felt.Top(p, y);
-                    EdgeWalls(p, Edge.Outer, rail && !diag ? null : felt, lv.SkirtY(cell), y);
-                    EdgeWalls(p, Edge.Hole, liner, y - PocketDepth, y);
+                    surf.Top(p, fy);
+                    EdgeWalls(p, Edge.Outer, rail && !diag ? null : surf, lv.SkirtY(cell), fy);
+                    EdgeWalls(p, Edge.Hole, liner, y - PocketDepth, fy);
+                    // a rail's wood is pulled back under its cushion: where the cushion reaches the table's side, close that
+                    // strip of the side from the skirt up (else a slit shows, as tall as the whole column)
+                    if (c != '#') continue;
+                    foreach (var d in Dirs.Where(d => FeltToward(lv, cell, d) && Mathf.Abs(lv.BaseY(cell + d) - y) < 1e-3f))
+                        for (int i = 0; i < p.pts.Count; i++)
+                        {
+                            if (p.tags[i] != Edge.Outer) continue;
+                            Vector2 a = p.pts[i], b = p.pts[(i + 1) % p.pts.Count];
+                            float lim = 0.5f - CushionDepth, da = Vector2.Dot(a - cell, d) - lim, db = Vector2.Dot(b - cell, d) - lim;
+                            if (da < 0 && db < 0) continue;
+                            if (da < 0) a = Vector2.Lerp(a, b, da / (da - db));
+                            else if (db < 0) b = Vector2.Lerp(a, b, da / (da - db));
+                            surf.Wall(a, b, lv.SkirtY(cell), fy);
+                        }
                 }
                 if (!rail)
                 {
@@ -131,9 +178,11 @@ public static partial class LevelBuilder
                     var pts = p.pts.ToArray();
                     lv.walls.Add(new Wall { pts = pts, bounds = Rect.MinMaxRect(pts.Min(q => q.x), pts.Min(q => q.y), pts.Max(q => q.x), pts.Max(q => q.y)), height = y + RailHeight });
                 }
+                if (zones.Contains(cell)) continue; // a Blender pocket draws this rail tile
 
                 // wood: pulled back by the cushion depth from the felt (on the same floor) and from the jaws
                 var top = Poly.Square(cell, Side);
+                foreach (var (p, cn) in clips[cell]) top = Poly.Clip(top, p, cn, Edge.Internal); // the rest is a Blender pocket
                 if (diag) top = Poly.Clip(top, cell + g * CushionDepth, g, Edge.WoodFace);
                 // a diagonal rail only borders felt on its rail-side edges
                 var feltSides = Dirs.Where(d => FeltToward(lv, cell, d) && (!diag || Vector2.Dot(d, g) > 0) && Mathf.Abs(lv.BaseY(cell + d) - y) < 1e-3f).ToList();
@@ -165,39 +214,90 @@ public static partial class LevelBuilder
                 {
                     Vector2 dv = d, along = new(-dv.y, dv.x);
                     var a = (Vector2)cell + dv * 0.5f - along * 0.5f;
-                    AddNose(a, a + along, -dv, y);
+                    AddNose(a, a + along, -dv, y, cell);
                 }
                 if (diag)
                 {
                     var half = new Vector2(-g.y, g.x) * Mathf.Sqrt(0.5f); // center to the corners on the diagonal
-                    AddNose((Vector2)cell - half, (Vector2)cell + half, g, y);
+                    AddNose((Vector2)cell - half, (Vector2)cell + half, g, y, cell);
                 }
             }
 
-        foreach (var o in openings) noses.AddRange(o.jaws);
+        foreach (var o in openings) // the generated jaws, where there's no Blender pocket
+            if (!o.modeled) noses.AddRange(o.jaws);
         var cushionTops = new List<(List<Vector2> pts, float y)>();
-        Cushions(noses, rubber, cushionTops);
+        Cushions(noses, rubber, rim, cushionTops);
 
-        // wood never covers a cushion: the mitered corner of two cushions reaches into the rail tile beside them
+        // wood never covers a cushion: the mitered corner of two cushions reaches into the rail tile beside them.
+        // Around each hole the rail is capped by a black pocket rim (like the leather/plastic facing of a real pocket).
+        var rims = openings.Select(o => Poly.Circle(o.pk.center, o.pk.radius + PocketRim)).ToList();
+        void RailPiece(MeshBuilder mb, TPoly p, float y, float skirt)
+        {
+            mb.Top(p, y + RailHeight);
+            EdgeWalls(p, Edge.Outer, mb, skirt, y + RailHeight);
+            EdgeWalls(p, Edge.WoodFace, mb, y, y + RailHeight);
+            EdgeWalls(p, Edge.Hole, liner, y - PocketDepth, y + RailHeight);
+        }
         foreach (var (p0, y, skirt) in woodTops)
         {
             var pieces = new List<TPoly> { p0 };
             foreach (var ct in cushionTops)
                 if (Mathf.Abs(ct.y - y) < 1e-3f) pieces = Poly.Subtract(pieces, ct.pts, Edge.WoodFace);
-            foreach (var p in pieces)
+            foreach (var r in rims)
             {
-                wood.Top(p, y + RailHeight);
-                EdgeWalls(p, Edge.Outer, wood, skirt, y + RailHeight);
-                EdgeWalls(p, Edge.WoodFace, wood, y, y + RailHeight);
-                EdgeWalls(p, Edge.Hole, liner, y - PocketDepth, y + RailHeight);
+                foreach (var p in pieces)
+                {
+                    var k = Poly.Keep(p, r, Edge.Internal);
+                    if (!k.IsEmpty) RailPiece(rim, k, y, skirt);
+                }
+                pieces = Poly.Subtract(pieces, r, Edge.Internal);
             }
+            foreach (var p in pieces) RailPiece(wood, p, y, skirt);
         }
 
         felt.Build("Felt", Mat(Felt), lv.root);
+        slabs['I'].Build("IceFelt", Mat("Ice", IceColor), lv.root);
+        slabs['M'].Build("SandFelt", Mat("Sand", SandColor), lv.root);
         rubber.Build("Cushions", Mat(CushionColor), lv.root);
         wood.Build("Rails", Mat(Wood), lv.root);
         liner.Build("PocketLiners", Mat(new Color(0.02f, 0.02f, 0.02f)), lv.root);
+        rim.Build("PocketRims", Mat(new Color(0.07f, 0.07f, 0.07f)), lv.root);
         inlay.Build("Diamonds", Mat(new Color(0.95f, 0.92f, 0.82f)), lv.root);
+    }
+
+    // A pocket whose two rail tiles beside it are plain rails (felt only in front, same height) is a Blender model
+    // (Blender/make_models.py: wood, cushions, jaws, black rim and cup, built to exact size). It draws the pocket tile and
+    // the part of the two rail tiles the jaws reach (SideArm / CornerArm); the rest of those tiles stays generated, so two
+    // pockets one rail tile apart both fit. Other pockets (steps, diagonal rails beside them) are generated. Physics and
+    // felt are always generated.
+    static void PocketModel(Level lv, Opening op)
+    {
+        if (op.funnel == null) return;
+        var t = lv.ground;
+        var c = op.pk.cell;
+        float y = lv.BaseY(c);
+        Vector2Int g = op.dir, u = new(-g.y, g.x);
+        if (!op.corner && Mathf.Abs(lv.BaseY(c + g) - y) > 1e-3f) return;
+        // each arm: the rail tile, the side its felt is on, the way along the rail away from the pocket
+        var arms = op.corner
+            ? new[] { (c + new Vector2Int(g.x, 0), new Vector2Int(0, g.y), new Vector2Int(g.x, 0)), (c + new Vector2Int(0, g.y), new Vector2Int(g.x, 0), new Vector2Int(0, g.y)) }
+            : new[] { (c + u, g, u), (c - u, g, -u) };
+        foreach (var (a, f, _) in arms)
+            if (At(t, a) != '#' || Mathf.Abs(lv.BaseY(a) - y) > 1e-3f || Mathf.Abs(lv.BaseY(a + f) - y) > 1e-3f
+                || Dirs.Any(d => FeltToward(lv, a, d) != (d == f))) return;
+        var prefab = Resources.Load<GameObject>(op.corner ? "Models/PocketCorner" : "Models/PocketSide");
+        if (!prefab) return;
+        var model = Object.Instantiate(prefab, lv.root, false);
+        model.name = prefab.name;
+        // the model's felt side is +z (corner: felt diagonal +x +z)
+        var rot = Quaternion.LookRotation(new Vector3(g.x, 0, g.y)) * (op.corner ? Quaternion.Euler(0, -45, 0) : Quaternion.identity);
+        model.transform.SetPositionAndRotation(new Vector3(c.x, y, c.y), rot);
+        foreach (var r in model.GetComponentsInChildren<Renderer>())
+            r.sharedMaterials = r.sharedMaterials.Select(m => m && Palette.TryGetValue(m.name, out var col) ? Mat(m.name, col) : m).ToArray();
+        float reach = op.corner ? CornerArm : SideArm;
+        foreach (var (a, _, along) in arms)
+            op.clips.Add((a, (Vector2)a - (Vector2)along * (0.5f - reach), along));
+        op.modeled = true;
     }
 
     // diagonal rail: unit vector from its center toward the rail corner (angle 0 = far-right corner, multiples of 90)
@@ -208,10 +308,20 @@ public static partial class LevelBuilder
     }
 
     // the neighbor in direction d shows felt along the shared edge (a diagonal rail only on its felt half)
+    // (a block or fan standing there covers the felt: the rail meets it flush, no cushion and no gap)
     static bool FeltToward(Level lv, Vector2Int cell, Vector2Int d)
     {
         char n = At(lv.ground, cell + d);
+        if (At(lv.tiles, cell + d) is Block or WindFan) return false;
         return IsFloor(n) || (n == DiagRail && Vector2.Dot(d, DiagDir(lv, cell + d)) > 0);
+    }
+
+    // the surface a pocket or diagonal rail sits in: ice / sand when most of its felt neighbors on its floor are, else felt
+    static char SlabAround(Level lv, Vector2Int cell)
+    {
+        var n = Dirs.Concat(Diags).Where(d => IsFloor(At(lv.ground, cell + d)) && At(lv.ground, cell + d) != DiagRail).Select(d => At(lv.tiles, cell + d)).ToList();
+        var best = n.Where(c => c is 'I' or 'M').GroupBy(c => c).OrderByDescending(g => g.Count()).FirstOrDefault();
+        return best != null && best.Count() * 2 > n.Count ? best.Key : '.';
     }
 
     // lowest point of the neighbor's surface along the edge shared with `cell` in direction d
@@ -278,23 +388,32 @@ public static partial class LevelBuilder
 
         if (feltDirs.Count == 1) // side pocket
         {
+            op.dir = feltDirs[0];
             Vector2 f = feltDirs[0], u = new(-f.y, f.x), nose = (Vector2)cell + f * 0.5f;
             Vector2 P(float across, float depth) => nose + u * across - f * depth;
             float tan = Mathf.Tan(SideJawDeg * Mathf.Deg2Rad);
-            List<Vector2> Funnel(float half) => Poly.CCW(new List<Vector2>
+            // a side where the felt in front stops at the pocket tile (a rail runs along it): no flared jaw, that rail's
+            // cushion goes straight on beside the hole (like a corner jaw) and the funnel doesn't cut into that rail
+            var ui = new Vector2Int(-feltDirs[0].y, feltDirs[0].x);
+            bool Narrow(int s) => !IsFloor(At(t, cell + feltDirs[0] + ui * s));
+            List<Vector2> Funnel(float extra, float straight)
             {
-                P(-(half + FunnelFront * tan), -FunnelFront), P(half + FunnelFront * tan, -FunnelFront),
-                P(half - FunnelLength * tan, FunnelLength), P(-(half - FunnelLength * tan), FunnelLength),
-            });
+                Vector2 Front(int s) => Narrow(s) ? P(s * (0.5f + straight), 0) : P(s * (SideMouthHalf + extra + FunnelFront * tan), -FunnelFront);
+                Vector2 Back(int s) => Narrow(s) ? P(s * (0.5f + straight), SideHoleDepth) : P(s * (SideMouthHalf + extra - FunnelLength * tan), FunnelLength);
+                return Poly.CCW(new List<Vector2> { Front(-1), Front(1), Back(1), Back(-1) });
+            }
             op.pk.center = P(0, SideHoleDepth);
             op.pk.radius = SideHoleRadius;
-            op.funnel = Funnel(SideMouthHalf);
-            op.funnelWood = Funnel(SideMouthHalf + CushionDepth / Mathf.Cos(SideJawDeg * Mathf.Deg2Rad));
+            op.funnel = Funnel(0, 0);
+            op.funnelWood = Funnel(CushionDepth / Mathf.Cos(SideJawDeg * Mathf.Deg2Rad), CushionDepth);
             foreach (var s in new[] { -1, 1 })
-                AddJaw(op, P(s * SideMouthHalf, 0), (P(s * (SideMouthHalf - tan), 1) - P(s * SideMouthHalf, 0)).normalized);
+                if (Narrow(s)) AddJaw(op, P(s * 0.5f, 0), -f);
+                else AddJaw(op, P(s * SideMouthHalf, 0), (P(s * (SideMouthHalf - tan), 1) - P(s * SideMouthHalf, 0)).normalized);
         }
         else if (feltDirs.Count == 0 && corner != Vector2Int.zero) // corner pocket
         {
+            op.dir = corner;
+            op.corner = true;
             Vector2 g = corner, k = (Vector2)cell + g * 0.5f;
             float cos = Mathf.Cos(CornerJawDeg * Mathf.Deg2Rad), sin = Mathf.Sin(CornerJawDeg * Mathf.Deg2Rad);
             var mouthA = k + new Vector2(g.x * CornerMouth, 0);
@@ -324,21 +443,29 @@ public static partial class LevelBuilder
     {
         var oc = mouth - op.pk.center;
         float bq = Vector2.Dot(oc, dir), cq = oc.sqrMagnitude - op.pk.radius * op.pk.radius, disc = bq * bq - cq;
-        float len = disc > 0 ? -bq - Mathf.Sqrt(disc) : FunnelLength;
+        float len = disc > 0 ? -bq - Mathf.Sqrt(disc) : -bq; // passing beside the hole (straight jaw): stop where it's closest
         var n = new Vector2(-dir.y, dir.x);
         if (Vector2.Dot(n, op.pk.center - mouth) > 0) n = -n; // away from the hole axis, into the rail
-        op.jaws.Add(new Nose { a = mouth, b = mouth + dir * len, n = n });
+        // the back edge of the cushion, parallel to the nose, also stops where it enters the hole, or (corner jaws, it
+        // passes beside the hole) where it gets closest to it, so no tooth of rail is left sticking out past the cushion
+        var back = mouth + n * CushionDepth - op.pk.center;
+        float bb = Vector2.Dot(back, dir), db = bb * bb - (back.sqrMagnitude - op.pk.radius * op.pk.radius);
+        float tb = db > 0 ? -bb - Mathf.Sqrt(db) : -bb;
+        Vector2? backB = tb > 0 ? mouth + n * CushionDepth + dir * tb : null;
+        op.jaws.Add(new Nose { a = mouth, b = mouth + dir * len, n = n, backB = backB });
     }
 
     // Cushion cross-section is a right triangle: one leg against the rail, one leg on top, hypotenuse facing the table.
     // tops: each cushion's footprint (convex, counter-clockwise) and its felt height
-    static void Cushions(List<Nose> noses, MeshBuilder mb, List<(List<Vector2> pts, float y)> tops)
+    // ends: the black faces where a jaw meets the hole (the pocket facing covers the rubber's end)
+    static void Cushions(List<Nose> noses, MeshBuilder mb, MeshBuilder ends, List<(List<Vector2> pts, float y)> tops)
     {
         foreach (var s in noses)
         {
             var dir = (s.b - s.a).normalized;
             var ia = Inner(noses, s, s.a, dir, out bool freeA);
-            var ib = Inner(noses, s, s.b, dir, out bool freeB);
+            bool freeB = true;
+            var ib = s.backB ?? Inner(noses, s, s.b, dir, out freeB);
             tops.Add((Poly.CCW(new List<Vector2> { s.a, s.b, ib, ia }), s.y));
             float top = s.y + CushionHeight;
             Vector3 A = V(s.a, top), B = V(s.b, top), Ai = V(ia, top), Bi = V(ib, top), A0 = V(ia, s.y), B0 = V(ib, s.y);
@@ -346,7 +473,7 @@ public static partial class LevelBuilder
             mb.Face(new[] { A, B, Bi, Ai }, Vector3.up);
             mb.Face(new[] { A, B, B0, A0 }, toFelt + Vector3.down);
             if (freeA) mb.Face(new[] { A, Ai, A0 }, V(-dir, 0));
-            if (freeB) mb.Face(new[] { B, Bi, B0 }, V(dir, 0));
+            if (freeB) (s.backB != null ? ends : mb).Face(new[] { B, Bi, B0 }, V(dir, 0));
         }
     }
 

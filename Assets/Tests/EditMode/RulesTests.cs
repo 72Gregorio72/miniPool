@@ -76,9 +76,9 @@ public class RulesTests
         Assert.IsFalse(o.restart || o.win);
     }
 
-    [Test] public void ObjectBallsLostOrPotted_NoRestart()
+    [Test] public void ObjectBallsPottedOrGreyLost_NoRestart()
     {
-        var o = Eval(2, new[] { 1, 12 }, new[] { 5, 9 });
+        var o = Eval(2, new[] { 1, 12 }, new[] { BallArt.Grey });
         Assert.IsFalse(o.restart || o.win);
     }
 
@@ -95,6 +95,13 @@ public class RulesTests
         Assert.IsFalse(Rules.Evaluate(3, new[] { 8 }, None, target: 3).win, "the 8 is just another ball here");
         Assert.IsTrue(Rules.Evaluate(1, None, new[] { 3 }, target: 3).restart, "level ball lost");
         Assert.IsFalse(Rules.Evaluate(BallArt.Grey, new[] { BallArt.Grey }, new[] { BallArt.Grey }, target: 3).restart, "grey balls can go anywhere");
+    }
+
+    [Test] public void NumberedBallLost_IsFoul_GreyIsNot()
+    {
+        Assert.IsTrue(Rules.Evaluate(1, None, new[] { 5 }, target: 3).restart, "a numbered ball off the table");
+        Assert.IsTrue(Rules.Evaluate(1, None, new[] { BallArt.Grey, 8 }, target: 3).restart, "the 8 off the table, not the target");
+        Assert.IsFalse(Rules.Evaluate(1, new[] { 5 }, None, target: 3).restart, "numbered balls can still be potted");
     }
 
     [Test] public void Multiplayer_NoBallHit_IsFine()

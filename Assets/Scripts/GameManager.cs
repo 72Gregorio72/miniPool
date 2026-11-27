@@ -18,7 +18,12 @@ public class GameManager : MonoBehaviour
 
     // a user level (LevelEditor) played instead of levelNN: its text, name and where to go when leaving it; its goal is always the 8
     string customText, customName;
-    System.Action customBack;
+    System.Action customBack, customWon;
+    // single player: infinite lives. A shot that would restart the level puts everything back at the checkpoint = after the
+    // last clean shot (one life used), or at the start if there was none (free: no progress lost); R / pause = start, lives reset.
+    int livesUsed;
+    (List<(Ball b, Vector3 pos, Quaternion rot, Vector3 scale, Vector2Int? cell)> balls, float time, int shots, int foulsLeft)? beforeShot;
+    bool takeCheckpoint, checkpointIsStart; // next shot saves the checkpoint (start, or after a clean shot); is it the start?
     int Goal => customText != null ? 8 : Worlds.BallOf(levelIndex);
     List<int> levels; // indices of the levelNN files in Resources/Levels, sorted
     Ball cue;
@@ -49,6 +54,8 @@ public class GameManager : MonoBehaviour
 
     // fewest shots of a winning run (0 = never won); par = the level's "tiri" line (LevelBuilder.ParOf)
     public static int Best(int index) => PlayerPrefs.GetInt($"MiniPool.best.{index}", 0);
+    /// <summary>Fewest lives used finishing the level, -1 = never finished (or finished before lives existed: 0 if it has a record).</summary>
+    public static int Lives(int index) => PlayerPrefs.GetInt($"MiniPool.lives.{index}", Best(index) > 0 ? 0 : -1);
     public static int Par(int index) => Resources.Load<TextAsset>($"Levels/level{index:00}") is { } t ? LevelBuilder.ParOf(t.text) : 0;
     public static bool Crown(int index) => Rules.Crown(Best(index), Par(index));
 
@@ -212,20 +219,24 @@ public class GameManager : MonoBehaviour
         cueCtl.guide = !HardMode;
         cueCtl.guideHit = false; // only the cue ball's line
         run.Begin(LevelBuilder.FoulsOf(text));
+        livesUsed = 0;
+        beforeShot = null;
+        takeCheckpoint = true;
         par = LevelBuilder.ParOf(text);
         startSpot.Clear();
         foreach (var b in level.balls)
             if (b.number == 0 || b.number == Goal) startSpot[b.number] = b.transform.position;
-        SetupCamera();
+        SetupCamera(LevelBuilder.CueAngleOf(text));
         SetState(State.Aiming);
     }
 
-    /// <summary>Plays a user level (goal: the 8); leaving it (menu, M, pause > Esci) destroys it and calls back.</summary>
-    public void PlayCustom(string text, string name, System.Action back)
+    /// <summary>Plays a user level (goal: the 8); leaving it (menu, M, pause > Esci) destroys it and calls back; won: called at every win (the editor's verification).</summary>
+    public void PlayCustom(string text, string name, System.Action back, System.Action won = null)
     {
         customText = text;
         customName = name;
         customBack = back;
+        customWon = won;
         StartLevel(0);
     }
 
@@ -233,7 +244,7 @@ public class GameManager : MonoBehaviour
     {
         var back = customBack;
         customText = customName = null;
-        customBack = null;
+        customBack = customWon = null;
         if (level != null) Destroy(level.root.gameObject);
         level = null;
         SetState(State.Menu);
@@ -255,7 +266,7 @@ public class GameManager : MonoBehaviour
         ui.ShowTable(-1);
     }
 
-    void SetupCamera()
+    void SetupCamera(float yaw)
     {
         var cam = Camera.main;
         cam.nearClipPlane = 0.05f;
@@ -263,7 +274,7 @@ public class GameManager : MonoBehaviour
         orbit.table = level.bounds;
         orbit.follow = cue.transform.position;
         orbit.Snap();
-        orbit.yaw = 90; // looking down the table toward the rack (+x)
+        orbit.yaw = yaw; // the level's "stecca" line, default 90 = down the table toward the rack (+x)
         cueCtl.orbit = orbit;
     }
 
@@ -294,6 +305,12 @@ public class GameManager : MonoBehaviour
 
     void OnShot()
     {
+        if (takeCheckpoint)
+        {
+            checkpointIsStart = beforeShot == null;
+            beforeShot = (level.balls.Select(b => (b, b.transform.position, b.transform.rotation, b.transform.localScale, b.cell)).ToList(), level.time, run.shots, run.foulsLeft);
+            takeCheckpoint = false;
+        }
         firstHit = -1;
         run.Shot();
         potted.Clear();
@@ -358,7 +375,7 @@ public class GameManager : MonoBehaviour
         if (end == Rules.Run.End.Restart)
         {
             Sfx.Play(Sfx.Kind.Fail, 1);
-            Load(levelIndex);
+            Rewind();
             return;
         }
         if (end == Rules.Run.End.Forgiven) // the run goes on from here; without the cue or the level ball it couldn't
@@ -374,17 +391,41 @@ public class GameManager : MonoBehaviour
                 }
         }
 
-        // no restart: object balls that left the table (potted or lost) are simply gone
-        foreach (var b in level.balls.Where(b => !b.gameObject.activeSelf).ToList())
-        {
-            level.balls.Remove(b);
-            Destroy(b.gameObject);
-        }
+        // no restart: object balls that left the table (potted or lost) are gone; they wait hidden (children of the level) for a rewind
+        level.balls.RemoveAll(b => !b.gameObject.activeSelf);
 
         if (end == Rules.Run.End.Win)
         {
             Win();
             return;
+        }
+        if (end == Rules.Run.End.Continue) takeCheckpoint = true; // only a clean shot is a checkpoint
+        SetState(State.Aiming);
+    }
+
+    // a life: balls, clock (timed walls, platforms), shots and fouls as they were before the last shot
+    void Rewind()
+    {
+        var (balls, time, shots, foulsLeft) = beforeShot.Value;
+        foreach (var b in level.balls) b.gameObject.SetActive(false); // nothing new appears during a shot, but be safe
+        level.balls.Clear();
+        foreach (var (b, pos, rot, scale, cell) in balls)
+        {
+            b.Stop();
+            b.transform.SetPositionAndRotation(pos, rot);
+            b.transform.localScale = scale;
+            b.cell = cell; // a ball resting on a module doesn't trigger it again
+            b.gameObject.SetActive(true);
+            level.balls.Add(b);
+        }
+        level.time = time;
+        run.shots = shots;
+        run.foulsLeft = foulsLeft;
+        if (checkpointIsStart) ui.Toast("Di nuovo dall'inizio (nessuna vita: non avevi ancora fatto progressi)");
+        else
+        {
+            livesUsed++;
+            ui.Toast($"Vita usata ({livesUsed}): torni all'ultimo tiro buono.  R = ricomincia da capo");
         }
         SetState(State.Aiming);
     }
@@ -396,14 +437,17 @@ public class GameManager : MonoBehaviour
         if (customText != null) // user level: no records, no unlocks
         {
             Sfx.Play(Rules.Crown(shots, par) ? Sfx.Kind.Crown : Sfx.Kind.Win, 1);
-            ui.ShowCustomResults(customName, shots, par, attempts, Time.time - levelStart, () => StartLevel(0), ShowMenu);
+            customWon?.Invoke();
+            ui.ShowCustomResults(customName, shots, par, attempts, livesUsed, Time.time - levelStart, () => StartLevel(0), ShowMenu);
             return;
         }
         bool first = !Completed(levelIndex), hadCrown = Crown(levelIndex);
         int best = Best(levelIndex);
         var locked = Enumerable.Range(0, BallArt.Skins.Length).Where(s => !BallArt.Unlocked(s)).ToList();
         PlayerPrefs.SetInt($"MiniPool.done.{levelIndex}", 1);
-        bool record = best == 0 || shots < best;
+        int fewest = Lives(levelIndex);
+        if (fewest < 0 || livesUsed < fewest) PlayerPrefs.SetInt($"MiniPool.lives.{levelIndex}", livesUsed);
+        bool record = livesUsed == 0 && (best == 0 || shots < best); // the record (and so the crown) counts only runs with no lives used
         if (record) PlayerPrefs.SetInt($"MiniPool.best.{levelIndex}", shots);
         PlayerPrefs.Save();
 
@@ -413,8 +457,9 @@ public class GameManager : MonoBehaviour
         if (crown) notes.Add("Corona conquistata!");
         else if (first) notes.Add("Primo completamento!");
         else if (record) notes.Add("Nuovo record!");
+        if (livesUsed > 0 && !Crown(levelIndex) && Rules.Crown(shots, par)) notes.Add("Corona solo senza usare vite: riprova senza (R)");
         notes.AddRange(locked.Where(BallArt.Unlocked).Select(s => $"Nuova skin sbloccata: {BallArt.Skins[s].name}"));
-        ui.ShowResults(levelIndex, NextLevel(), shots, par, attempts, Time.time - levelStart, string.Join("\n", notes));
+        ui.ShowResults(levelIndex, NextLevel(), shots, par, attempts, livesUsed, Time.time - levelStart, string.Join("\n", notes));
     }
 
     int NextLevel() => customText != null ? 0 : levels.FirstOrDefault(i => i > levelIndex);

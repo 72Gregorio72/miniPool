@@ -30,6 +30,8 @@ const KINDS = {
   Bumper:      [`Pinball bumper hit, a short bright metallic 'bonk' with a tiny spring boing, tight and punchy, ${ONE}`, 0.5, 0.35, 0.75],
   Manhole:     [`Small metal ball dropping into a steel cup, single short hollow 'tink-clunk', no ring-out, ${HIT}`, 0.5, 0.4, 0.75],
   Spikes:      [`Short sharp metallic 'shing-crack' of a ball hitting metal spikes then a quick cartoonish crunch, punchy, clean cutoff, ${ONE}`, 0.5, 0.4, 0.75],
+  Cannon:      [v3("Small toy cannon firing a billiard ball, a deep hollow 'thoomp' of compressed air through a short metal tube, punchy low attack then a quick airy release, clean cutoff",
+                 "", ", slightly deeper and heavier", ", slightly brighter and quicker", ONE), 0.5, 0.45, 0.7],
   Magnet:      [`Steel ball snapping onto a strong magnet, single short 'clack' with a slight metallic hum rise just before, tight, ${HIT}`, 0.5, 0.35, 0.75],
   Button:      [`Single click of a pressed plastic arcade button, short hard 'tk-clk', ${HIT}`, 0.5, 0.15, 0.8],
   Gate:        [`Short heavy mechanical 'chunk-thud' of a small block sliding into place, solid low thunk with a quick grind at the start, clean cutoff, close-miked, ${ONE}`, 0.5, 0.4, 0.75],

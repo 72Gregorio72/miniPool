@@ -38,6 +38,16 @@ public static partial class LevelBuilder
         ceiling = new(0.93f, 0.88f, 0.79f), lampShade = new(1f, 0.55f, 0.2f),
     };
 
+    // world 3 "Tramonto" (Las Vegas): dark plum planks, coral rug with a gold border, magenta stripes over plum paneling, gold trim
+    static readonly RoomLook VegasLook = new()
+    {
+        planks = new Color[] { new(0.3f, 0.16f, 0.24f), new(0.26f, 0.13f, 0.21f), new(0.34f, 0.19f, 0.27f) },
+        rug = new(0.68f, 0.2f, 0.25f), rugBorder = new(1f, 0.78f, 0.3f),
+        wallpaper = new Color[] { new(0.45f, 0.18f, 0.4f), new(0.38f, 0.14f, 0.34f) },
+        panel = new(0.18f, 0.09f, 0.15f), panelInset = new(0.24f, 0.12f, 0.2f), railWood = new(0.85f, 0.62f, 0.25f),
+        ceiling = new(0.14f, 0.07f, 0.12f), lampShade = new(1f, 0.5f, 0.3f),
+    };
+
     // cue rack: center height above the floor, standing cue length, distance between slots (GameUI.ShowCues frames it)
     public const float RackMid = 6.9f, RackCueLength = 9.4f, RackSpacing = 0.6f, RackOut = 0.28f; // RackOut: cue axis off the wall
     static readonly Color[][] Paintings =
@@ -56,7 +66,7 @@ public static partial class LevelBuilder
             Visual("RoomFloor", PrimitiveType.Cube, b.center + Vector3.down * (TableHeight + 0.05f), new Vector3(120, 0.1f, 120), Quaternion.identity, RoomColor, lv.root);
             return;
         }
-        ClassicRoom(lv, hall == Worlds.Hall.Lagoon ? LagoonLook : ClassicLook);
+        ClassicRoom(lv, hall == Worlds.Hall.Lagoon ? LagoonLook : hall == Worlds.Hall.Vegas ? VegasLook : ClassicLook);
     }
 
     // classic pool room: plank floor, red rug, green striped wallpaper over wood paneling, paintings, a cue rack, pendant lamps

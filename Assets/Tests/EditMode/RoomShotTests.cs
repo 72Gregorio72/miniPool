@@ -13,11 +13,14 @@ public class RoomShotTests
         if (!File.Exists("Temp/shot")) Assert.Ignore("solo con Temp/shot");
         Directory.CreateDirectory("production/qa/evidence");
         UnityEditor.ShaderUtil.allowAsyncCompilation = false; // otherwise shaders still compiling render as placeholders
-        foreach (var n in File.ReadAllText("Temp/shot").Split(' ', '\n', '\r').Where(s => s.Length > 0).Select(int.Parse))
+        // a token is a level number, or the path of a level .txt (shot as level 0)
+        foreach (var tok in File.ReadAllText("Temp/shot").Split(' ', '\n', '\r').Where(s => s.Length > 0))
         {
-            var theme = Worlds.ThemeOf(Worlds.WorldOf(n));
+            bool file = tok.EndsWith(".txt");
+            int n = file ? 0 : int.Parse(tok);
+            var theme = Worlds.ThemeOf(Worlds.WorldOf(file ? 1 : n));
             LevelBuilder.SetTheme(theme);
-            var lv = LevelBuilder.Build(Resources.Load<TextAsset>($"Levels/level{n:00}").text, "shot");
+            var lv = LevelBuilder.Build(file ? File.ReadAllText(tok) : Resources.Load<TextAsset>($"Levels/level{n:00}").text, "shot");
             LevelBuilder.Room(lv);
             lv.root.position = new Vector3(5000, 0, 5000); // away from the Level Editor's preview, which lives at the origin
             var cam = new GameObject("ShotCam").AddComponent<Camera>();
@@ -35,10 +38,24 @@ public class RoomShotTests
                     ("play", c + new Vector3(-lv.bounds.size.x / 2 - 6, 2.5f, 0)),
                     ("corner", c + new Vector3(-lv.bounds.size.x / 2 - 8, 9, -lv.bounds.size.z / 2 - 8)),
                     ("out", c + new Vector3(-lv.bounds.size.x - 25, 22, -lv.bounds.size.z - 15)),
+                    ("top", c + Vector3.up * Mathf.Max(lv.bounds.size.x, lv.bounds.size.z) * 0.95f),
                 };
+                // close-up of every pocket, from the table's center side
+                for (int i = 0; i < lv.pockets.Count; i++)
+                {
+                    var hole = new Vector3(lv.pockets[i].center.x, 0, lv.pockets[i].center.y) + lv.root.position;
+                    var toFelt = new Vector3(c.x - hole.x, 0, c.z - hole.z).normalized;
+                    views = views.Append(($"pocket{i}", hole + toFelt * 2.2f + Vector3.up * 2.2f)).Append(($"pocket{i}-top", hole + Vector3.up * 3.5f)).ToArray();
+                }
                 foreach (var (name, pos) in views)
                 {
-                    cam.transform.SetPositionAndRotation(pos, Quaternion.LookRotation(c - pos));
+                    var at = c;
+                    if (name.StartsWith("pocket"))
+                    {
+                        var pk = lv.pockets[int.Parse(name.Substring(6).Split('-')[0])];
+                        at = new Vector3(pk.center.x, 0, pk.center.y) + lv.root.position;
+                    }
+                    cam.transform.SetPositionAndRotation(pos, Quaternion.LookRotation(at - pos, name.EndsWith("top") ? Vector3.forward : Vector3.up));
                     cam.Render();
                     RenderTexture.active = rt;
                     var tex = new Texture2D(rt.width, rt.height, TextureFormat.RGB24, false);

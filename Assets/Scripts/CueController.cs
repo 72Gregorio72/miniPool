@@ -141,17 +141,30 @@ public class CueController : MonoBehaviour
         if (guide) UpdateGuide(orbit.AimDirection);
     }
 
+    /// <summary>Level editors: a cue on the cue ball at the level's start aim (made once, posed again on each call). Nothing without a cue ball.</summary>
+    public static void AimPreview(LevelBuilder.Level lv, float yaw)
+    {
+        var cue = lv.balls.Find(b => b.number == 0);
+        if (!cue) return;
+        var stick = lv.root.Find("AimPreview");
+        if (!stick)
+        {
+            stick = NewStick(lv.root);
+            stick.name = "AimPreview";
+            BallArt.PaintCue(stick.gameObject, BallArt.SelectedCue);
+        }
+        Pose(stick, cue.transform.position, Quaternion.Euler(0, yaw, 0) * Vector3.forward, Vector2.zero, 0, 0);
+    }
+
     /// <summary>Puts a cue model behind the ball at <paramref name="from"/>: aim, english, raised butt, pulled back with power.</summary>
     public static void Pose(Transform stick, Vector3 from, Vector3 dir, Vector2 tip, float elevation, float power)
     {
         // stick behind the ball, tilted, tip offset by the english, pulled back with power
-        // below 0 (jump shot) the cue doesn't rotate around the ball: it keeps a slight downward tilt and drops, the tip low on the ball
         float tilt = Mathf.Max(Tilt, elevation) * Mathf.Deg2Rad;
         var axis = (dir * Mathf.Cos(tilt) + Vector3.down * Mathf.Sin(tilt)).normalized; // butt raised
         var side = Vector3.Cross(Vector3.up, dir).normalized;
         var faceUp = Vector3.Cross(axis, side);
-        float drop = Mathf.Max(0, elevation / PoolPhysics.MinElevation) * 0.7f * Ball.Radius;
-        var tipPos = from + (side * tip.x + faceUp * tip.y) * Ball.Radius - axis * (Mathf.Sqrt(Ball.Radius * Ball.Radius - drop * drop) + 0.05f + power * 1.5f) + Vector3.down * drop; // tip stays on the ball's surface
+        var tipPos = from + (side * tip.x + faceUp * tip.y) * Ball.Radius - axis * (Ball.Radius + 0.05f + power * 1.5f);
         stick.SetPositionAndRotation(tipPos - axis * CueLength / 2, Quaternion.FromToRotation(Vector3.up, axis));
     }
 }

@@ -27,9 +27,11 @@ public partial class GameUI : MonoBehaviour
     Font TitleFont => view && view.skinName ? view.skinName.font : null; // the menu's slab font (Alfa Slab One)
     const float PlaneDistance = 0.3f, ModelDistance = 0.2f; // canvas and 3D icons, in front of the camera
 
-    enum Page { None, Home, Intro, Worlds, Levels, Skins, Cues, Pause, Settings, MyLevels, Editor }
+    enum Page { None, Home, Intro, Worlds, Levels, Skins, Cues, Pause, Settings, MyLevels, Editor, Community }
     Page screen;
     public bool OnSettings => screen == Page.Settings;
+    public bool OnMyLevels => screen == Page.MyLevels;
+    public bool OnCommunity => screen == Page.Community;
     public int escFrame; // frame in which this UI used Esc, so the game doesn't use it too
 
     RectTransform root, pop, toasts, hud; // toasts and hud (onboarding hint) survive Hide
@@ -389,8 +391,9 @@ public partial class GameUI : MonoBehaviour
             pos = from.transform.position;
             rot = from.transform.rotation;
             fov = from.fieldOfView;
+            if (screen == Page.Worlds && worldSel >= 0) (pos, rot) = WorldMap.CameraOn(worldSel, pos, rot, fov, c.aspect); // flies from city to city
         }
-        float k = glideUntil > Time.unscaledTime || screen == Page.Cues ? 1 - Mathf.Exp((screen == Page.Worlds ? -3 : -6) * Time.unscaledDeltaTime) : 1;
+        float k = glideUntil > Time.unscaledTime || screen is Page.Cues or Page.Worlds ? 1 - Mathf.Exp((screen == Page.Worlds ? -3 : -6) * Time.unscaledDeltaTime) : 1;
         c.transform.SetPositionAndRotation(Vector3.Lerp(c.transform.position, pos, k), Quaternion.Slerp(c.transform.rotation, rot, k));
         c.fieldOfView = Mathf.Lerp(c.fieldOfView, fov, k);
     }
@@ -561,13 +564,13 @@ public partial class GameUI : MonoBehaviour
 
     // ---------- world select ----------
 
-    const float MapBallScale = 1f, MapCardScale = 0.8f;
-    static readonly Vector3 MapCardSpot = new(2.7f, 0, 2.9f); // the card's center on the table: the empty South Pacific
-    RectTransform mapCard;                                     // holder of the world card, kept on MapCardSpot (LateUpdate)
+    const float MapBallScale = 1f, MapCardScale = 0.8f, MapCardMargin = 70;
+    RectTransform mapCard; // holder of the world card, kept on the left edge of the screen (LateUpdate)
 
-    // the world map on the menu table: continents printed on the felt in a lighter tone with a faint grid of meridians and
-    // parallels (WorldMap), one ball per tournament (Worlds.Theme) on its city; locked or future ones dark. The chosen one
-    // grows and the prefab's world card shows it in the Pacific; a click on a ball (or the card) opens the world
+    // the world map on the menu table (WorldMap: parchment continents in relief, a pedestal per tournament in its world's
+    // colors, the tour's flight arcs, gold as far as you got), one ball per tournament (Worlds.Theme) on its pedestal; locked
+    // or future ones dark. The camera flies to the chosen one (WorldMap.CameraOn), which floats, and the prefab's world card
+    // shows it on the left; a click on a ball (or the card) opens the world
     void ShowWorlds()
     {
         if (levels.Count == 0 || !view || !view.worlds || !view.worldCard) { ShowLevels(previewed); return; }
@@ -579,18 +582,12 @@ public partial class GameUI : MonoBehaviour
         view.worldCard.gameObject.SetActive(false);
         foreach (var n in new[] { "Title", "Caption" }) // the card page's title: on the map it would cover the north
             if (view.worlds.Find(n) is { } title) title.gameObject.SetActive(false);
-        var felt = Worlds.ThemeOf(0).felt;
-        spawned.Add(WorldMap.Build(table.root, Color.Lerp(felt, Cream, 0.3f)));
-        if (!lineMat) lineMat = new Material(Shader.Find("Universal Render Pipeline/Unlit"));
-        lineMat.color = Color.Lerp(felt, Cream, 0.15f);
-        for (int lat = -30; lat <= 60; lat += 30)
-            Segment(WorldMap.Project(new Vector2(-172, lat)), WorldMap.Project(new Vector2(182, lat)), lineMat, 0.002f, 0.025f);
-        for (int lon = -150; lon <= 180; lon += 30)
-            Segment(WorldMap.Project(new Vector2(lon, -45)), WorldMap.Project(new Vector2(lon, 80)), lineMat, 0.002f, 0.025f);
         int last = Worlds.WorldOf(levels.Max());
+        int reached = Enumerable.Range(0, last + 1).LastOrDefault(WorldOpen);
+        spawned.Add(WorldMap.Build(table.root, Worlds.ThemeOf(0).felt, reached));
         for (int w = 0; w < Worlds.Themes.Length; w++)
         {
-            var pos = WorldMap.Project(Worlds.Themes[w].city) + Vector3.up * Ball.Radius * MapBallScale;
+            var pos = WorldMap.Pin(w) + Vector3.up * Ball.Radius * MapBallScale;
             var ball = LevelBuilder.SpawnBall(w + 1, pos, table.root).transform;
             spawned.Add(ball.gameObject);
             ball.localScale = Vector3.one * MapBallScale;
@@ -729,15 +726,15 @@ public partial class GameUI : MonoBehaviour
     }
 
     // flat strip on the felt between two balls
-    void Segment(Vector3 a, Vector3 b, Material mat, float y = 0.004f, float width = -1)
+    void Segment(Vector3 a, Vector3 b, Material mat)
     {
-        a.y = b.y = y;
+        a.y = b.y = 0.004f;
         var go = GameObject.CreatePrimitive(PrimitiveType.Cube);
         spawned.Add(go);
         Destroy(go.GetComponent<Collider>());
         go.transform.SetParent(table.root, false);
         go.transform.SetPositionAndRotation((a + b) / 2, Quaternion.LookRotation(b - a));
-        go.transform.localScale = new Vector3(width > 0 ? width : view.lineWidth, 0.008f, (b - a).magnitude);
+        go.transform.localScale = new Vector3(view.lineWidth, 0.008f, (b - a).magnitude);
         var r = go.GetComponent<Renderer>();
         r.sharedMaterial = mat;
         r.shadowCastingMode = ShadowCastingMode.Off;
@@ -759,9 +756,10 @@ public partial class GameUI : MonoBehaviour
         view.popup.gameObject.SetActive(true);
         if (view.popupPreview) view.popupPreview.texture = PiecePreview(Resources.Load<TextAsset>($"Levels/level{lv:00}").text, 0);
         if (view.popupName) view.popupName.text = string.Format(view.nameFormat, Worlds.BallOf(lv));
-        int best = GameManager.Best(lv), par = GameManager.Par(lv);
+        int best = GameManager.Best(lv), par = GameManager.Par(lv), lives = GameManager.Lives(lv);
         var info = best > 0 ? $"Record: {best} {(best == 1 ? "tiro" : "tiri")}" : GameManager.Completed(lv) ? "Completato" : "Da completare";
-        if (par > 0) info += GameManager.Crown(lv) ? "  ·  Corona!" : $"  ·  Corona in {par}";
+        if (GameManager.Completed(lv)) info += lives switch { < 0 => "", 0 => "  ·  Senza vite", 1 => "  ·  1 vita usata", _ => $"  ·  {lives} vite usate" };
+        if (par > 0) info += GameManager.Crown(lv) ? "\n★ Corona sbloccata" : $"\nCorona bloccata: {par} {(par == 1 ? "tiro" : "tiri")} senza vite";
         if (view.popupInfo) view.popupInfo.text = info;
         pop = view.popup;
         popT = 0;
@@ -1077,7 +1075,7 @@ public partial class GameUI : MonoBehaviour
     // ---------- results ----------
 
     // note: lines like "Corona conquistata!" / unlocked skins, empty for none
-    public void ShowResults(int level, int next, int shots, int par, int attempts, float seconds, string note)
+    public void ShowResults(int level, int next, int shots, int par, int attempts, int lives, float seconds, string note)
     {
         Hide();
         var theme = Worlds.ThemeOf(Worlds.WorldOf(level));
@@ -1096,15 +1094,15 @@ public partial class GameUI : MonoBehaviour
 
         var stats = new[]
         {
-            (par > 0 ? $"Tiri (corona: {par})" : "Tiri", shots.ToString()), ("Tentativi", attempts.ToString()),
+            (par > 0 ? $"Tiri (corona: {par})" : "Tiri", shots.ToString()), ("Vite usate", lives.ToString()), ("Tentativi", attempts.ToString()),
             ("Tempo", $"{(int)seconds / 60}:{(int)seconds % 60:00}"),
         };
         for (int i = 0; i < stats.Length; i++)
         {
-            var x = (i - (stats.Length - 1) / 2f) * 240f;
-            Box(card, theme.cushion, new Vector2(x, -10), new Vector2(220, 140));
-            Label(card, stats[i].Item2, 60, Cream, new Vector2(x, 12), new Vector2(220, 80), bold: true, shadow: true, f: TitleFont);
-            Label(card, stats[i].Item1, 24, new Color(Cream.r, Cream.g, Cream.b, 0.8f), new Vector2(x, -50), new Vector2(220, 36));
+            var x = (i - (stats.Length - 1) / 2f) * 190f;
+            Box(card, lives > 0 && i == 1 ? theme.darkWood : theme.cushion, new Vector2(x, -10), new Vector2(176, 140));
+            Label(card, stats[i].Item2, 56, lives > 0 && i == 1 ? theme.accent : Cream, new Vector2(x, 12), new Vector2(176, 80), bold: true, shadow: true, f: TitleFont);
+            Label(card, stats[i].Item1, 21, new Color(Cream.r, Cream.g, Cream.b, 0.8f), new Vector2(x, -50), new Vector2(176, 36));
         }
 
         if (!string.IsNullOrEmpty(note)) Label(card, note, 26, theme.accent, new Vector2(0, -122), new Vector2(w, 60), bold: true, shadow: true);
@@ -1195,7 +1193,8 @@ public partial class GameUI : MonoBehaviour
             var rot = Quaternion.Euler(50, Time.unscaledTime * 25 + i * 47, 0);
             c.transform.SetPositionAndRotation(b.center - rot * Vector3.forward * (Mathf.Max(b.size.x, b.size.z) * 1.6f + 3), rot);
         }
-        foreach (var (w, t) in pins) Grow(t, w == worldSel, MapBallScale);
+        foreach (var (w, t) in pins) // on their pedestals; the chosen one floats
+            Grow(t, w == worldSel, MapBallScale, WorldMap.Pin(w).y + (w == worldSel ? 0.08f + 0.06f * Mathf.Sin(Time.unscaledTime * 3) : 0));
         foreach (var (lv, t) in icons) Grow(t, lv == selected, view.ballScale);
         foreach (var (k, t) in skinBalls) Grow(t, k == skinShown, view.skinBallScale);
         if (rack) // the chosen cue slides out of the rack toward the room, the equipped one a little less, the rest back
@@ -1300,7 +1299,7 @@ public partial class GameUI : MonoBehaviour
             }
             else if (esc) LeaveCues();
         }
-        else if (screen == Page.MyLevels && esc) myLevelsBack?.Invoke();
+        else if (screen is Page.MyLevels or Page.Community && esc) myLevelsBack?.Invoke();
         else if (screen == Page.Settings && esc)
         {
             escFrame = Time.frameCount;
@@ -1308,13 +1307,13 @@ public partial class GameUI : MonoBehaviour
         }
     }
 
-    // the chosen ball eases to hoverScale × its size, the others back; it stays on the felt
-    void Grow(Transform t, bool chosen, float size)
+    // the chosen ball eases to hoverScale × its size, the others back; it rests on `floor` (the felt by default)
+    void Grow(Transform t, bool chosen, float size, float floor = 0)
     {
         if (!t) return;
         float s = Mathf.Lerp(t.localScale.x, (chosen ? view.hoverScale : 1f) * size, 1 - Mathf.Exp(-14 * Time.unscaledDeltaTime));
         t.localScale = Vector3.one * s;
-        t.position = new Vector3(t.position.x, Ball.Radius * s, t.position.z);
+        t.position = new Vector3(t.position.x, floor + Ball.Radius * s, t.position.z);
     }
 
     // the key of the ball under the mouse (screen distance to its center, a bit more than its radius), -1 for none
@@ -1361,11 +1360,8 @@ public partial class GameUI : MonoBehaviour
                 pointer.anchoredPosition = Vector2.zero;
             }
         }
-        if (mapCard && mapCard.parent is RectTransform panel) // the world card stays on its spot of the table while the camera moves
-        {
-            RectTransformUtility.ScreenPointToLocalPointInRectangle(panel, cam.WorldToScreenPoint(MapCardSpot), cam, out var at);
-            mapCard.anchoredPosition = at - panel.rect.center;
-        }
+        if (mapCard && mapCard.parent is RectTransform panel && pop) // the world card on the left edge, the camera keeps the city on the right
+            mapCard.anchoredPosition = new Vector2(-panel.rect.width / 2 + MapCardMargin + pop.rect.width * MapCardScale / 2, 0);
         if (marker && view && ItemLabel(homeSel) is { } item)
         {
             // the home's cue ball rolls on the felt to the left of the chosen item's text
@@ -1400,7 +1396,7 @@ public partial class GameUI : MonoBehaviour
     // crown on a ball on the table: the same inverted hull, as a child of the ball
     static void CrownHull(Transform ball)
     {
-        var go = LevelBuilder.Visual("Crown", PrimitiveType.Sphere, Vector3.zero, Vector3.one * Ball.Radius * 2 * 1.12f, Quaternion.identity, Color.white, ball, "Ball");
+        var go = LevelBuilder.Visual("Crown", PrimitiveType.Sphere, Vector3.zero, Vector3.one * Ball.Radius * 2 * 1.25f, Quaternion.identity, Color.white, ball, "Ball"); // thick: reads from the menu camera
         foreach (var r in go.GetComponentsInChildren<Renderer>())
         {
             r.sharedMaterial = CrownMat();

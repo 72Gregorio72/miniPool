@@ -59,6 +59,64 @@ public static class Juice
     // color of cube i of ball n: stripes (9-15) are 60% their color, 40% white
     static Color CubeColor(int n, int i) => n is > 8 and < 16 && i % 5 < 2 ? BallArt.Colors[0] : BallArt.ColorOf(n);
 
+    // a cannon shot: a puff of smoke cubes out of the muzzle along dir, growing and fading
+    public static void Puff(Vector3 at, Vector3 dir)
+    {
+        if (Application.isPlaying) Run.StartCoroutine(Smoke(at, dir));
+    }
+
+    static IEnumerator Smoke(Vector3 at, Vector3 dir)
+    {
+        var bits = Enumerable.Range(0, 12).Select(i =>
+        {
+            var c = Cube(at, 0.1f, Color.Lerp(new Color(0.95f, 0.93f, 0.9f), new Color(0.55f, 0.55f, 0.58f), i / 12f));
+            var v = dir * Random.Range(1.5f, 4f) + Random.insideUnitSphere * 1.2f + Vector3.up * 0.8f;
+            return (t: c.transform, v, spin: Random.insideUnitSphere * 360);
+        }).ToArray();
+        const float life = 0.7f;
+        for (float t = 0; t < life; t += Time.deltaTime)
+        {
+            float dt = Time.deltaTime, k = t / life;
+            for (int i = 0; i < bits.Length; i++)
+            {
+                bits[i].v *= 1 - 4 * dt; // air drag: it stops and hangs
+                bits[i].t.position += bits[i].v * dt;
+                bits[i].t.Rotate(bits[i].spin * dt);
+                bits[i].t.localScale = Vector3.one * Mathf.Lerp(0.1f, 0.22f, k) * (1 - k * k);
+            }
+            yield return null;
+        }
+        foreach (var b in bits) Object.Destroy(b.t.gameObject);
+    }
+
+    /// <summary>Level editor: a few cubes of the brush's color hop out of the cell just painted (or erased) and fall back.</summary>
+    public static void Dust(Vector3 at, Color color)
+    {
+        if (Application.isPlaying) Run.StartCoroutine(Hop(at, color));
+    }
+
+    static IEnumerator Hop(Vector3 at, Color color)
+    {
+        var bits = Enumerable.Range(0, 7).Select(_ =>
+        {
+            var c = Cube(at + new Vector3(Random.Range(-0.35f, 0.35f), 0, Random.Range(-0.35f, 0.35f)), 0.09f, Color.Lerp(color, Color.white, Random.Range(0, 0.35f)));
+            return (t: c.transform, v: new Vector3(Random.Range(-1f, 1f), Random.Range(2.5f, 4f), Random.Range(-1f, 1f)));
+        }).ToArray();
+        const float life = 0.45f;
+        for (float t = 0; t < life; t += Time.unscaledDeltaTime)
+        {
+            float dt = Time.unscaledDeltaTime, k = t / life;
+            for (int i = 0; i < bits.Length; i++)
+            {
+                bits[i].v.y -= 18 * dt;
+                bits[i].t.position += bits[i].v * dt;
+                bits[i].t.localScale = Vector3.one * 0.09f * (1 - k * k);
+            }
+            yield return null;
+        }
+        foreach (var b in bits) Object.Destroy(b.t.gameObject);
+    }
+
     public static void Pot(Vector3 at, int number)
     {
         if (Application.isPlaying) Run.StartCoroutine(Burst(at, number));

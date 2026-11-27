@@ -149,10 +149,13 @@ public static class BallArt
         g.SetFloat("_Surface", 1); // transparent
         g.SetFloat("_Blend", 0);   // alpha
         g.SetOverrideTag("RenderType", "Transparent");
-        g.SetFloat("_SrcBlend", (float)UnityEngine.Rendering.BlendMode.SrcAlpha);
+        // premultiplied, as URP saves a transparent Lit: the build only ships that keyword set (Resources/BuildShaders/LitTransparent.mat),
+        // a different one has no variant in the player and renders opaque (the editor grid became a white sheet)
+        g.SetFloat("_SrcBlend", (float)UnityEngine.Rendering.BlendMode.One);
         g.SetFloat("_DstBlend", (float)UnityEngine.Rendering.BlendMode.OneMinusSrcAlpha);
         g.SetFloat("_ZWrite", 0);
         g.EnableKeyword("_SURFACE_TYPE_TRANSPARENT");
+        g.EnableKeyword("_ALPHAPREMULTIPLY_ON");
         g.renderQueue = (int)UnityEngine.Rendering.RenderQueue.Transparent;
         var c = g.color;
         c.a = 0.3f;

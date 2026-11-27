@@ -11,12 +11,14 @@ using UnityEngine;
 //   ! timed spikes (up and down like a timed wall)   & timed spikes, opposite phase
 //   } / { vertical track piece (up / down): leads to the track piece on the same cell one floor up / down
 //   @ saw (kills like spikes, rides its track)   = track piece: platforms and saws follow a chain of them (TrackPath)
+//   ~ / ) vortex (bends a moving ball's path clockwise / counter-clockwise)   ( cannon (catches the ball and fires it in a fixed arc along its angle)
 // Look: one prefab per module in Resources/Modules (editable in Unity); without it, the procedural look below.
 public static partial class LevelBuilder
 {
-    public const string ModuleChars = "X><^VJSTYIMWKGLQNZ_=@%!&}{"; // floor modules (felt under them)
+    public const string ModuleChars = "X><^VJSTYIMWKGLQNZ_=@%!&}{~()"; // floor modules (felt under them)
     public const char Block = 'P', Ramp = 'S', PortalBlue = 'T', PortalOrange = 'Y', PlatformTile = 'H', Gate = 'G', TimedWall = 'L';
     public const char Bridge = '_', WindFan = 'U', Track = '=', Saw = '@', TimedWallInv = '%', TimedSpikes = '!', TimedSpikesInv = '&', TrackUp = '}', TrackDown = '{';
+    public const char Vortex = '~', VortexCcw = ')', Cannon = '('; // ) = vortex turning the other way (same prefab, mirrored)
 
     /// <summary>A track piece: flat (=, along its angle) or vertical (}, { = one floor up / down).</summary>
     public static bool IsTrack(char c) => c is Track or TrackUp or TrackDown;
@@ -28,7 +30,7 @@ public static partial class LevelBuilder
     // booster chars; without an angle line in the file they point 0/90/180/270 degrees (clockwise from the far side, +z)
     public const string BoostChars = "^>V<";
     // tiles with an angle (file angle lines, R/Q in the editor); ramps, platforms and diagonal rails only use multiples of 90
-    public const string OrientedChars = BoostChars + "STYNH/U=@";
+    public const string OrientedChars = BoostChars + "STYNH/U=@(";
 
     // prefab name per module (Resources/Modules/<name>.prefab, made by MiniPool > Crea prefab moduli).
     // Pivot = the tile's felt point; the prefab is turned to the tile's angle. Physics stays in code (Module, PoolPhysics).
@@ -39,9 +41,28 @@ public static partial class LevelBuilder
         [Gate] = "Gate", [TimedWall] = "TimedWall", [TimedWallInv] = "TimedWallInv", ['Q'] = "Bumper", ['N'] = "Belt", ['Z'] = "Magnet", [PlatformTile] = "Platform",
         [Bridge] = "Bridge", [WindFan] = "WindFan", [Track] = "Track", [Saw] = "Saw",
         [TimedSpikes] = "TimedSpikes", [TimedSpikesInv] = "TimedSpikesInv", [TrackUp] = "TrackUp", [TrackDown] = "TrackDown",
+        [Vortex] = "Vortex", [VortexCcw] = "Vortex", [Cannon] = "Cannon",
     };
 
     public static Vector3 AngleDir(float deg) => Quaternion.Euler(0, deg, 0) * Vector3.forward;
+
+    // A tile's angle int also carries one setting: degrees (0..359) + 360 × setting. In the file: "> x z <deg> <setting>".
+    // Cannon: range in tiles (0 = its prefab's). Gate / button: color link (0 = red), a button lowers the gates of its color.
+    public static int DegOf(int a) => (a % 360 + 360) % 360;
+    public static int SettingOf(float a) => Mathf.Max(0, Mathf.FloorToInt(a / 360f + 1e-4f));
+    public static int WithSetting(int a, int setting) => DegOf(a) + 360 * Mathf.Max(0, setting);
+    /// <summary>The angle turned by `by` degrees, its setting kept.</summary>
+    public static int Turned(int a, int by) => WithSetting(DegOf(a) + by, SettingOf(a));
+    public static bool Linked(char c) => c is 'K' or Gate;
+    /// <summary>Tiles whose angle int is stored: oriented ones and the linked gates / buttons.</summary>
+    public static bool HasAngle(char c) => IsOriented(c) || Linked(c);
+    // gate / button colors, in the order they are placed (no violet or green: those are the timed walls)
+    public static readonly Color[] LinkColors = { new(0.95f, 0.2f, 0.22f), new(0.2f, 0.45f, 0.95f), new(0.98f, 0.82f, 0.15f), new(1f, 0.5f, 0.1f), new(0.2f, 0.85f, 0.95f), new(1f, 0.45f, 0.75f), new(0.95f, 0.95f, 0.95f) };
+    public static readonly string[] LinkNames = { "rosso", "blu", "giallo", "arancione", "azzurro", "rosa", "bianco" };
+    public static int LinkOf(float a) => Mathf.Min(SettingOf(a), LinkColors.Length - 1);
+    public const int MinCannonRange = 1, MaxCannonRange = 12;
+    /// <summary>Where a cannon's ball lands: tiles from its center along its angle (setting, else the prefab's / CannonRange).</summary>
+    public static float CannonRangeOf(float a, CannonModule set) => SettingOf(a) > 0 ? SettingOf(a) : set ? set.range : PoolPhysics.CannonRange;
 
     // a wall whose height PoolPhysics changes: gates (down while a button is pressed) and timed walls
     public class Mover
@@ -50,6 +71,7 @@ public static partial class LevelBuilder
         public Transform visual; // pivot on the felt
         public float floor; // felt height under it
         public Vector2Int cell;
+        public int link; // gate: color of the buttons that lower it (LinkColors)
         public bool rose; // went up on the last UpdateMoving: lifts the balls standing on it
         public bool timed, inverted, up = true, shownUp = true; // inverted: timed wall that is down while the plain ones are up // shownUp: last state ShowMoving played a sound for
         public float period = PoolPhysics.TimedPeriod; // timed walls: seconds up, then as long down
@@ -128,6 +150,31 @@ public static partial class LevelBuilder
         public readonly List<char> riders = new(); // spikes / sand / ice piled on a platform, carried with it
     }
 
+    /// <summary>Editors only (never in a game): a white X where each cannon's ball lands, on the cannon's floor.</summary>
+    public static void CannonMarks(Level lv)
+    {
+        foreach (var sheet in lv.sheets ?? new List<Level> { lv })
+        {
+            var guns = sheet.stacks.SelectMany(st => st.Value.Where(l => l.c == Cannon).Select(l => (l.angle, l.go))).ToList();
+            guns.AddRange(sheet.modules.Where(kv => !sheet.stacks.ContainsKey(kv.Key) && At(sheet.tiles, kv.Key) == Cannon).Select(kv => (sheet.AngleAt(kv.Key), kv.Value)));
+            foreach (var (angle, go) in guns)
+            {
+                if (!go) continue;
+                var at = go.transform.position + AngleDir(angle) * CannonRangeOf(angle, go.GetComponent<CannonModule>()) + Vector3.up * 0.03f;
+                foreach (int s in new[] { -45, 45 })
+                    Visual("CannonMark", PrimitiveType.Cube, at, new Vector3(0.7f, 0.02f, 0.12f), Quaternion.Euler(0, angle + s, 0), Color.white, lv.root); // white: readable on every world's felt
+            }
+        }
+    }
+
+    // a gate / button in its link color: its materials named `mat` swapped for that color's
+    static void Tint(GameObject go, string mat, int link)
+    {
+        var m = Mat(mat + link, LinkColors[link]);
+        foreach (var r in go.GetComponentsInChildren<Renderer>())
+            r.sharedMaterials = r.sharedMaterials.Select(s => s && s.name.StartsWith(mat) ? m : s).ToArray();
+    }
+
     static Wall SquareWall(Vector3 cell, float height)
     {
         var pts = new[] { new Vector2(cell.x - 0.5f, cell.z - 0.5f), new Vector2(cell.x + 0.5f, cell.z - 0.5f), new Vector2(cell.x + 0.5f, cell.z + 0.5f), new Vector2(cell.x - 0.5f, cell.z + 0.5f) };
@@ -149,10 +196,18 @@ public static partial class LevelBuilder
         var key = Level.CellOf(cell);
         float ang = angle ?? lv.AngleAt(key);
         var rot = BoostChars.IndexOf(c) >= 0 ? Quaternion.LookRotation(AngleDir(ang))
-                : c is PortalBlue or PortalOrange or 'N' or WindFan or Track or Saw ? Quaternion.Euler(0, ang, 0) : Quaternion.identity;
+                : c is PortalBlue or PortalOrange or 'N' or WindFan or Track or Saw or Cannon ? Quaternion.Euler(0, ang, 0) : Quaternion.identity;
         var go = ModuleObject(c);
         go.transform.SetParent(lv.root, false);
         go.transform.SetPositionAndRotation(cell, rot);
+        if (c is 'I' or 'M') // 8 looks from the cell (quarter turn + mirror), so a big field doesn't repeat
+        {
+            int h = (key.x * 73856093) ^ (key.y * 19349663);
+            h ^= h >> 13;
+            go.transform.rotation = Quaternion.Euler(0, 90 * (h & 3), 0);
+            go.transform.localScale = new Vector3((h & 4) == 0 ? 1 : -1, 1, 1);
+        }
+        if (c == VortexCcw) go.transform.localScale = new Vector3(-1, 1, 1); // mirrored: comets point and arms spin counter-clockwise
         lv.modules[key] = go;
         var timedSet = go.GetComponent<TimedWallModule>();
         var bumperSet = go.GetComponent<BumperModule>();
@@ -169,6 +224,7 @@ public static partial class LevelBuilder
             case Block:
                 lv.walls.Add(SquareWall(cell, cell.y + BlockHeight));
                 break;
+            case 'K': Tint(go, "ButtonCap", LinkOf(ang)); break;
             case PortalBlue: lv.portalBlue = key; break;
             case PortalOrange: lv.portalOrange = key; break;
             case Gate: case TimedWall: case TimedWallInv:
@@ -176,7 +232,8 @@ public static partial class LevelBuilder
                 var wall = SquareWall(cell, inv ? float.NegativeInfinity : cell.y + BlockHeight);
                 lv.walls.Add(wall);
                 lv.movers.Add(new Mover { wall = wall, visual = go.transform, floor = cell.y, cell = key, timed = c != Gate, inverted = inv, up = !inv, shownUp = !inv,
-                    period = timedSet ? timedSet.period : PoolPhysics.TimedPeriod });
+                    period = timedSet ? timedSet.period : PoolPhysics.TimedPeriod, link = LinkOf(ang) });
+                if (c == Gate) Tint(go, "Gate", LinkOf(ang));
                 if (inv) go.transform.position += Vector3.up * (0.03f - BlockHeight); // already down, no slide at the start
                 break;
             case 'Q':
@@ -313,6 +370,9 @@ public static partial class LevelBuilder
         return go;
     }
 
+    // portal model (make_models.py portal): oval depth / width, height; spiral disc diameter, thickness, center height
+    const float PortalOval = 0.68f, PortalH = 0.05f, PortalSwirlD = 0.69f, PortalSwirlH = 0.018f, PortalSwirlY = 0.021f;
+
     // procedural look of a module at the origin, unrotated: the source the prefabs are made from
     public static GameObject ModuleVisual(char c)
     {
@@ -356,15 +416,22 @@ public static partial class LevelBuilder
                 break;
             case PortalBlue: case PortalOrange:
                 bool blue = c == PortalBlue;
-                Visual(blue ? "PortalBlue" : "PortalOrange", PrimitiveType.Cylinder, up * 0.03f, new Vector3(0.9f, 0.06f, 0.9f), id,
-                    blue ? PortalBlueColor : PortalOrangeColor, root);
-                Chevron(up * 0.07f, id, 0.6f, Color.white, root); // its facing: entry and exit turn by the difference
+                string portal = blue ? "PortalBlue" : "PortalOrange";
+                // oval across its facing (long side = x, like a doorway): the facing reads from the shape, no arrow
+                Visual(portal, PrimitiveType.Cylinder, up * PortalH / 2, new Vector3(0.96f, PortalH, 0.96f * PortalOval), id, blue ? PortalBlueColor : PortalOrangeColor, root);
+                // round spiral squashed by its parent: it spins inside the oval (PortalModule)
+                var oval = new GameObject("Oval").transform;
+                oval.SetParent(root, false);
+                oval.localScale = new Vector3(1, 1, PortalOval);
+                var swirl = Visual(portal + "Swirl", PrimitiveType.Cylinder, up * PortalSwirlY, new Vector3(PortalSwirlD, PortalSwirlH, PortalSwirlD), id, blue ? PortalBlueSwirl : PortalOrangeSwirl, root);
+                swirl.transform.SetParent(oval, false);
+                root.gameObject.AddComponent<PortalModule>().swirl = swirl.transform;
                 break;
             case 'I':
-                Visual("Ice", PrimitiveType.Cube, up * 0.01f, new Vector3(0.98f, 0.02f, 0.98f), id, IceColor, root);
+                Visual("Ice", PrimitiveType.Cube, up * SlabHeight / 2, new Vector3(1, SlabHeight, 1), id, IceColor, root);
                 break;
             case 'M':
-                Visual("Sand", PrimitiveType.Cube, up * 0.01f, new Vector3(0.98f, 0.02f, 0.98f), id, SandColor, root);
+                Visual("Sand", PrimitiveType.Cube, up * SlabHeight / 2, new Vector3(1, SlabHeight, 1), id, SandColor, root);
                 break;
             case 'W':
                 Visual("Manhole", PrimitiveType.Cylinder, up * 0.015f, new Vector3(0.8f, 0.03f, 0.8f), id, GrateColor, root);
@@ -376,7 +443,7 @@ public static partial class LevelBuilder
                 var mw = Visual(c == Gate ? "Gate" : c == TimedWall ? "TimedWall" : "TimedWallInv", PrimitiveType.Cube, up * BlockHeight / 2, new Vector3(1, BlockHeight, 1), id,
                     c == Gate ? GateColor : c == TimedWall ? TimedColor : TimedInvColor, root, c == TimedWallInv ? "TimedWall" : null);
                 if (c == TimedWallInv) // same model, green
-                    foreach (var r in mw.GetComponentsInChildren<Renderer>()) r.sharedMaterials = r.sharedMaterials.Select(_ => Mat("TimedWallInv", TimedInvColor)).ToArray();
+                    foreach (var r in mw.GetComponentsInChildren<Renderer>()) r.sharedMaterials = r.sharedMaterials.Select(m => m && m.name.StartsWith("TimedWall") ? Mat("TimedWallInv", TimedInvColor) : m).ToArray(); // keeps the dark Stripe on top
                 if (c != Gate) root.gameObject.AddComponent<TimedWallModule>();
                 break;
             case 'Q':
@@ -444,6 +511,20 @@ public static partial class LevelBuilder
                     Visual("SawTooth", PrimitiveType.Cube, blade.position + tr * (up * SawRadius), new Vector3(0.03f, 0.08f, 0.08f), tr * Quaternion.Euler(45, 0, 0), MetalColor, blade);
                 }
                 root.gameObject.AddComponent<SawModule>().blade = blade;
+                break;
+            case Vortex: case VortexCcw: // funnel plate (neighbours join into one field) + comet arms turning clockwise (VortexModule); ) is mirrored in Module
+                Visual("Vortex", PrimitiveType.Cube, up * 0.015f, new Vector3(0.98f, 0.03f, 0.98f), id, VortexColor, root);
+                var arms = new GameObject("Arms").transform;
+                arms.SetParent(root, false);
+                arms.localPosition = up * 0.03f;
+                Visual("VortexArms", PrimitiveType.Cylinder, arms.position, new Vector3(0.9f, 0.012f, 0.9f), id, VortexArmColor, arms);
+                root.gameObject.AddComponent<VortexModule>().arms = arms;
+                break;
+            case Cannon: // carriage on wheels and a barrel aimed up toward +z (its angle), pivot and size as PoolPhysics.Cannon*
+                Visual("CannonCarriage", PrimitiveType.Cube, up * 0.255f, new Vector3(0.96f, 0.51f, 0.85f), id, CannonWoodColor, root);
+                var gun = Visual("CannonBarrel", PrimitiveType.Cylinder, PoolPhysics.CannonPivot, new Vector3(0.63f, PoolPhysics.CannonHalf * 2, 0.63f),
+                    Quaternion.Euler(90 - PoolPhysics.CannonElevation, 0, 0), CannonColor, root); // its length (up) tipped toward +z
+                root.gameObject.AddComponent<CannonModule>().barrel = gun.transform;
                 break;
         }
         return root.gameObject;

@@ -2,9 +2,9 @@ using System.Collections.Generic;
 using System.Linq;
 
 // Level rules, kept pure so they can be unit-tested.
-// Goal: pot the level's ball (single player: Worlds.BallOf, online: the 8). Every other ball (grey ones too) can be potted
-// or lost freely, in any order. The level restarts only on a cue foul (no ball hit, cue potted, cue lost) or when the
-// target ball is lost (off the table / spikes).
+// Goal: pot the level's ball (single player: Worlds.BallOf, online: the 8). Every other ball can be potted freely, in any
+// order. The level restarts on a cue foul (no ball hit, cue potted, cue lost) or when a numbered ball is lost (off the
+// table / spikes); grey balls can be lost freely.
 public static class Rules
 {
     public struct Outcome
@@ -43,6 +43,7 @@ public static class Rules
         else if (lost.Contains(0)) o.message = "Bianca persa";
         else if (firstHit < 0 && !noHitOk) o.message = "Nessuna palla colpita";
         else if (lost.Contains(target)) o.message = target == 8 ? "Nera persa" : $"Palla {target} persa";
+        else if (lost.Any(n => n != 0 && n != BallArt.Grey)) o.message = $"Palla {lost.First(n => n != 0 && n != BallArt.Grey)} persa"; // any numbered ball off the table; greys are free
         o.restart = o.message != null;
         o.win = !o.restart && potted.Contains(target);
         return o;

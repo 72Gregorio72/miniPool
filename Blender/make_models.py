@@ -1,8 +1,9 @@
 # Generates the game models as FBX into Assets/Resources/Models.
 # Run (Unity can stay open, it imports the files on focus):
 #   "C:\Program Files\Blender Foundation\Blender 5.2\blender.exe" -b -P Blender/make_models.py
-# Rails, cushions, felt and pockets are NOT models: they must merge seamlessly, so LevelBuilder generates them.
-# Size/pivot don't matter: LevelBuilder fits every model into its slot. Material NAMES matter (Unity colors them by name).
+#   (only some: add -- Name Name ..., e.g. -- PocketSide PocketCorner)
+# Rails, cushions and felt are NOT models: they must merge seamlessly, so LevelBuilder generates them. The pockets are
+# half models at EXACT size (see the Pockets section). For everything else size/pivot don't matter: LevelBuilder fits it. Material NAMES matter (Unity colors them by name).
 #
 # Art style: LOW POLY / STYLIZED (see CLAUDE.md "Stile grafico"): flat shading, round things 8-16 sides,
 # boxes with a single chamfer, no textures (flat colors from LevelBuilder.Palette; balls are the only exception).
@@ -202,11 +203,73 @@ def leg():
     export(lathe("Leg", profile, ["DarkWood"], segments=8), "Leg")
 
 
+def oval_rings(name, rings, mats, segments=24):
+    # oval lathe: rings = (z, scale, material index of the band ending at this ring); ring = ellipse 0.5 x 0.34 * scale,
+    # vertices on the axes so the bounds are exact; last ring capped
+    verts, faces, face_mats = [], [], []
+    for z, s, _ in rings:
+        for i in range(segments):
+            a = 2 * math.pi * i / segments
+            verts.append((0.5 * s * math.cos(a), 0.34 * s * math.sin(a), z))
+    for k in range(1, len(rings)):
+        for i in range(segments):
+            p, q = (k - 1) * segments + i, (k - 1) * segments + (i + 1) % segments
+            faces.append((p, q, q + segments, p + segments))
+            face_mats.append(rings[k][2])
+    faces.append(tuple(reversed(range(segments))))
+    face_mats.append(rings[0][2])
+    last = (len(rings) - 1) * segments
+    faces.append(tuple(range(last, last + segments)))
+    face_mats.append(rings[-1][2])
+    obj = mesh_object(name, verts, faces)
+    for m in mats:
+        obj.data.materials.append(material(m))
+    for poly, mi in zip(obj.data.polygons, face_mats):
+        poly.material_index = mi
+    return flat(obj)
+
+
+def spiral_arm(name, a_start, mat, arms=6, steps=18, R=0.36, r_in=0.03, turn=math.radians(270), z0=0.012):
+    # log-spiral band on a CIRCLE of radius R (Unity squashes it to the oval): starts as a wedge out of the rim (outer
+    # edge clamped to R), then curls inwards for `turn` (angle grows as r shrinks = counterclockwise seen
+    # from +Z), getting narrower and thinner so more of the dark core shows near the centre
+    b = math.log(R / r_in) / turn
+    gap = 1 - math.exp(-b * 2 * math.pi / arms)  # radial spacing to the next arm, as a fraction of r
+    fill0 = 0.96  # share of the spacing the band covers at the rim (thin dark lines), down to 0.3 at the centre
+    start = math.log(1 - gap * fill0) / b  # negative: there the inner edge is still at R, so the wedge starts at zero width
+    verts, faces = [], []
+    for i in range(steps + 1):
+        t = i / steps
+        th = start + (turn - start) * t
+        r = R * math.exp(-b * th)
+        fill = fill0 - (fill0 - 0.3) * t ** 1.5
+        ro, ri = min(R, r), min(R - 0.004, r * (1 - gap * fill))
+        a = a_start + th
+        z1 = 0.03 + (0.016 - 0.03) * t
+        for rr in (ri, ro):
+            verts += [(rr * math.cos(a), rr * math.sin(a), z0), (rr * math.cos(a), rr * math.sin(a), z1)]
+    for i in range(steps):  # 4 verts per step: inner bottom, inner top, outer bottom, outer top
+        p, q = 4 * i, 4 * (i + 1)
+        faces += [(p + 1, p + 3, q + 3, q + 1), (p, q, q + 2, p + 2), (p, p + 1, q + 1, q), (p + 2, q + 2, q + 3, p + 3)]
+    n = 4 * steps
+    faces += [(0, 2, 3, 1), (n, n + 1, n + 3, n + 2)]
+    obj = mesh_object(name, verts, faces)
+    obj.data.materials.append(material(mat))
+    return obj
+
+
 def portal(name):
-    # flat ring in the portal's color around a pale core (16 sides: it must read as round from above)
+    # Base: oval 1.0 x 0.68, thick raised rim in the portal's color, brighter inner ring (Glow), then a well dropping to
+    # the dark core; all rings are circles squashed 0.68 in y, like the swirl. Swirl (separate model, Unity squashes it
+    # 0.68 and spins it around Z = Unity Y): 6 log-spiral arms, alternating light (Swirl) and full color bands.
     reset()
-    profile = [(0, 0.5, 0), (0.06, 0.5, 0), (0.06, 0.38, 0), (0.03, 0.38, 1)]
-    export(lathe(name, profile, [name, "PortalCore"], segments=16), name)
+    glow = name + "Glow"
+    rings = [(0, 1.0, 0), (0.035, 1.0, 0), (0.05, 0.96, 0), (0.05, 0.88, 0), (0.043, 0.85, 1), (0.036, 0.76, 1),
+             (0.008, 0.74, 2), (0.003, 0.1, 2)]
+    export(oval_rings(name, rings, [name, glow, "PortalCore"]), name)
+    reset()
+    swirl = name + "Swirl"
+    export(join([spiral_arm("Arm", 2 * math.pi * k / 6, swirl if k % 2 == 0 else name) for k in range(6)], swirl), swirl)
 
 
 def bumper():
@@ -254,6 +317,50 @@ def plate(name, top=None, height=0.1):
     export(chamfer_box(name, (1, 1, height), 0.03, name, top), name)
 
 
+def dotted(name, seed):
+    # sand ('M') / ice ('I'): flat 1x1 slab (no chamfer, tiles merge with no seam) + dots (name + "Dot") scattered at random.
+    # Unity rotates/mirrors each tile, so the dots are irregular and asymmetric (fixed seed = reproducible) and stay 0.04
+    # from the edge (no cut dots).
+    import random
+    reset()
+    rnd = random.Random(seed)
+    top, dot_top, margin = 0.05, 0.053, 0.04
+    dots = []  # (x, y, r)
+
+    def free(x, y, r):
+        return all(math.hypot(x - a, y - b) > r + c + 0.02 for a, b, c in dots)
+
+    while len(dots) < 36:
+        r = rnd.uniform(0.008, 0.025)
+        x, y = rnd.uniform(-0.5 + margin + r, 0.5 - margin - r), rnd.uniform(-0.5 + margin + r, 0.5 - margin - r)
+        if not free(x, y, r):
+            continue
+        dots.append((x, y, r))
+        if rnd.random() < 0.3:  # small cluster of 2-3
+            for _ in range(rnd.randint(1, 2)):
+                r2, ang = rnd.uniform(0.008, 0.016), rnd.uniform(0, 2 * math.pi)
+                d = r + r2 + rnd.uniform(0.022, 0.035)
+                x2, y2 = x + d * math.cos(ang), y + d * math.sin(ang)
+                if abs(x2) < 0.5 - margin - r2 and abs(y2) < 0.5 - margin - r2 and free(x2, y2, r2):
+                    dots.append((x2, y2, r2))
+    dots = dots[:36]  # 16 triangles per dot: 36 dots + slab = 588 triangles
+    verts =[(x, y, z) for z in (0.0, top) for x, y in ((-0.5, -0.5), (0.5, -0.5), (0.5, 0.5), (-0.5, 0.5))]
+    faces = [(0, 3, 2, 1), (4, 5, 6, 7)] + [(i, (i + 1) % 4, 4 + (i + 1) % 4, 4 + i) for i in range(4)]
+    block = len(faces)
+    for x, y, r in dots:  # hexagonal prism, no bottom (it sits on the slab)
+        a0, k = rnd.uniform(0, math.pi / 3), len(verts)
+        ring = [(x + r * math.cos(a0 + i * math.pi / 3), y + r * math.sin(a0 + i * math.pi / 3)) for i in range(6)]
+        verts += [(px, py, top) for px, py in ring] + [(px, py, dot_top) for px, py in ring]
+        faces.append(tuple(k + 6 + i for i in range(6)))
+        faces += [(k + i, k + (i + 1) % 6, k + 6 + (i + 1) % 6, k + 6 + i) for i in range(6)]
+    obj = mesh_object(name, verts, faces)
+    for m in (name, name + "Dot"):
+        obj.data.materials.append(material(m))
+    for p in obj.data.polygons:
+        p.material_index = 0 if p.index < block else 1
+    export(obj, name)
+
+
 def lamp():
     # pool-table pendant: green dome shade, warm glowing disc underneath, brass cap on top
     reset()
@@ -261,25 +368,247 @@ def lamp():
     export(lathe("Lamp", profile, ["LampShade", "LampGlow", "Brass"], segments=8), "Lamp")
 
 
-cue()
-ball()
-pillar()
-spikes()
-timed_spikes()
-fan()
-fan_blades()
-booster()
-leg()
-portal("PortalBlue")
-portal("PortalOrange")
-bumper()
-button()
-manhole()
-wall_block("Gate")
-wall_block("TimedWall")
-magnet()
-plate("Ice")
-plate("Sand")
-plate("Belt")
-plate("Platform", "Felt", 0.2)
-lamp()
+# ---- Pockets ----
+# Unlike the other models these are built to EXACT size (LevelBuilder places them unscaled): a whole pocket with the part
+# of the two rail tiles beside it that the jaws reach (wood, cushions, jaws, black rim, cup); Unity generates the rest of
+# those tiles, so two pockets one rail tile apart both fit (corner + side arms = 1.05 tiles). The numbers mirror LevelBuilder.Table.cs: keep them in sync.
+# 2D coordinates (x, y) = Unity (x, z) around the pocket tile's center, felt toward +y (corner: toward +x +y); height = felt 0.
+RAIL_H, CUSH_H, CUSH_D, FLOOR_T, CUP_FLOOR, RIM, RIM_LIP = 0.38, 0.32, 0.2, 0.2, 0.19, 0.1, 0.01
+SIDE_HALF, SIDE_JAW, SIDE_HOLE_DEPTH, SIDE_R = 0.57, 14, 0.52, 0.47
+CORNER_MOUTH, CORNER_JAW, CORNER_OFFSET, CORNER_R = 0.71, 38, 0.25, 0.47
+FUNNEL_FRONT, FUNNEL_LEN = 0.3, 0.8
+SIDE_ARM, CORNER_ARM = 0.25, 0.8  # how far into each rail tile beside the pocket the model reaches (LevelBuilder: same)
+
+
+def add(a, b, k=1.0):
+    return (a[0] + b[0] * k, a[1] + b[1] * k)
+
+
+def norm(a):
+    l = math.hypot(a[0], a[1])
+    return (a[0] / l, a[1] / l)
+
+
+def dot(a, b):
+    return a[0] * b[0] + a[1] * b[1]
+
+
+def circle(c, r, n=32):  # same points as Poly.Circle
+    return [(c[0] + r * math.cos(i * 2 * math.pi / n), c[1] + r * math.sin(i * 2 * math.pi / n)) for i in range(n)]
+
+
+def prism(name, pts, z0, z1, mat):
+    n = len(pts)
+    verts = [(x, y, z0) for x, y in pts] + [(x, y, z1) for x, y in pts]
+    faces = [tuple(range(n)), tuple(range(n, 2 * n))] + [(i, (i + 1) % n, n + (i + 1) % n, n + i) for i in range(n)]
+    obj = mesh_object(name, verts, faces)
+    obj.data.materials.append(material(mat))
+    return obj
+
+
+def cut(obj, cutter):
+    mod = obj.modifiers.new("cut", "BOOLEAN")
+    mod.operation, mod.object, mod.solver = "DIFFERENCE", cutter, "EXACT"
+    bpy.ops.object.select_all(action="DESELECT")
+    bpy.context.view_layer.objects.active = obj
+    bpy.ops.object.modifier_apply(modifier=mod.name)
+    bpy.data.objects.remove(cutter)
+    return obj
+
+
+def cushion(name, a, b, ia, ib, end_mat=None):
+    # same cross-section as LevelBuilder.Cushions: nose a->b on top, back edge ia->ib on top and on the felt
+    verts = [(*a, CUSH_H), (*b, CUSH_H), (*ib, CUSH_H), (*ia, CUSH_H), (*ib, 0), (*ia, 0)]
+    faces = [(0, 1, 2, 3), (0, 1, 4, 5), (3, 2, 4, 5), (0, 3, 5), (1, 2, 4)]
+    obj = mesh_object(name, verts, faces)
+    obj.data.materials.append(material("Cushion"))
+    if end_mat:
+        obj.data.materials.append(material(end_mat))
+        obj.data.polygons[4].material_index = 1  # the end at the hole: the pocket facing covers it
+    return obj
+
+
+def line_x(p, d, q, e):  # intersection of p + t d and q + s e
+    cr = d[0] * e[1] - d[1] * e[0]
+    t = ((q[0] - p[0]) * e[1] - (q[1] - p[1]) * e[0]) / cr
+    return add(p, d, t)
+
+
+def jaw(mouth, d, n, c, r):
+    # nose from the mouth along d into the hole; back edge offset by the cushion depth, cut where it enters the hole
+    # (or, passing beside it, where it gets closest), like LevelBuilder.AddJaw
+    oc = (mouth[0] - c[0], mouth[1] - c[1])
+    bq, cq = dot(oc, d), dot(oc, oc) - r * r
+    ln = -bq - math.sqrt(bq * bq - cq)
+    back = add(mouth, n, CUSH_D)
+    bc = (back[0] - c[0], back[1] - c[1])
+    bb, db = dot(bc, d), dot(bc, d) ** 2 - (dot(bc, bc) - r * r)
+    tb = -bb - math.sqrt(db) if db > 0 else -bb
+    return add(mouth, d, ln), back, add(back, d, tb)
+
+
+def pocket_parts(name, wood_pts, c, r, funnel, funnel_wood, rails):
+    # rails: (far nose point, mouth, jaw dir, jaw normal into the rail, straight rail direction toward the felt)
+    wood = prism(name + "Wood", wood_pts, -FLOOR_T, RAIL_H, "Wood")
+    cut(wood, prism("c", funnel_wood, -1, 2, "Wood"))
+    cut(wood, prism("c", circle(c, r + RIM), -1, 2, "Wood"))
+    rim = prism(name + "Rim", circle(c, r + RIM), -FLOOR_T, RAIL_H + RIM_LIP, "PocketRim")
+    cut(rim, prism("c", circle(c, r), -FLOOR_T + 0.01, 2, "PocketRim"))
+    # open toward the felt down to just under it (no z-fighting with the felt): the cup stays closed below. Above the
+    # cushions the rim reaches the nose line: it caps the jaw tips, so rails, jaws and rim read as one piece
+    cut(rim, prism("c", funnel_wood, -0.01, CUSH_H, "PocketRim"))
+    cut(rim, prism("c", funnel, -0.01, 2, "PocketRim"))
+    parts = [wood, rim]
+    for i, (far, mouth, d, n, f) in enumerate(rails):
+        b, back, back_end = jaw(mouth, d, n, c, r)
+        miter = line_x(add(far, f, -CUSH_D), (mouth[0] - far[0], mouth[1] - far[1]), back, d)
+        parts.append(cushion(f"{name}Rail{i}", far, mouth, add(far, f, -CUSH_D), miter))
+        parts.append(cushion(f"{name}Jaw{i}", mouth, b, miter, back_end, "PocketRim"))
+    obj = join(parts, name)
+    obj.rotation_euler = (0, 0, math.pi)  # the FBX import turns the model half a turn: undo it, so Unity gets these axes
+    bpy.context.view_layer.update()
+    print(name, "bounds x", min(v.co.x for v in obj.data.vertices), max(v.co.x for v in obj.data.vertices),
+          "y", min(v.co.y for v in obj.data.vertices), max(v.co.y for v in obj.data.vertices))
+    return obj
+
+
+def pocket_side():
+    reset()
+    t = math.tan(math.radians(SIDE_JAW))
+    nose = (0, 0.5)
+
+    def P(across, depth):
+        return (-across, 0.5 - depth)
+
+    c = P(0, SIDE_HOLE_DEPTH)
+
+    def funnel(h):
+        return [P(-(h + FUNNEL_FRONT * t), -FUNNEL_FRONT), P(h + FUNNEL_FRONT * t, -FUNNEL_FRONT),
+                P(h - FUNNEL_LEN * t, FUNNEL_LEN), P(-(h - FUNNEL_LEN * t), FUNNEL_LEN)]
+    end = 0.5 + SIDE_ARM
+    rails = []
+    for s in (-1, 1):
+        mouth = P(s * SIDE_HALF, 0)
+        d = norm((P(s * (SIDE_HALF - t), 1)[0] - mouth[0], P(s * (SIDE_HALF - t), 1)[1] - mouth[1]))
+        n = (-d[1], d[0])
+        if dot(n, (c[0] - mouth[0], c[1] - mouth[1])) > 0:
+            n = (-n[0], -n[1])
+        rails.append(((mouth[0] * end / abs(mouth[0]), 0.5), mouth, d, n, (0, 1)))
+    wood = [(-end, -0.5), (end, -0.5), (end, 0.5 - CUSH_D), (-end, 0.5 - CUSH_D)]
+    fw = funnel(SIDE_HALF + CUSH_D / math.cos(math.radians(SIDE_JAW)))
+    export(pocket_parts("PocketSide", wood, c, SIDE_R, funnel(SIDE_HALF), fw, rails), "PocketSide")
+
+
+def pocket_corner():
+    reset()
+    k = (0.5, 0.5)
+    co, si = math.cos(math.radians(CORNER_JAW)), math.sin(math.radians(CORNER_JAW))
+    mouth_a, mouth_b = (k[0] + CORNER_MOUTH, k[1]), (k[0], k[1] + CORNER_MOUTH)
+    dir_a, dir_b = (-co, -si), (-si, -co)
+    c = (k[0] - CORNER_OFFSET, k[1] - CORNER_OFFSET)
+    mid = ((mouth_a[0] + mouth_b[0]) / 2 - 0.3, (mouth_a[1] + mouth_b[1]) / 2 - 0.3)
+
+    def out(m, d):
+        n = (-d[1], d[0])
+        return (-n[0], -n[1]) if dot(n, (mid[0] - m[0], mid[1] - m[1])) > 0 else n
+
+    def funnel(off):
+        a, b = add(mouth_a, out(mouth_a, dir_a), off), add(mouth_b, out(mouth_b, dir_b), off)
+        return [add(a, dir_a, -FUNNEL_FRONT), add(b, dir_b, -FUNNEL_FRONT), add(b, dir_b, FUNNEL_LEN), add(a, dir_a, FUNNEL_LEN)]
+    end = 0.5 + CORNER_ARM
+    rails = []
+    for mouth, d, far, f in ((mouth_a, dir_a, (end, 0.5), (0, 1)), (mouth_b, dir_b, (0.5, end), (1, 0))):
+        n = (-d[1], d[0])
+        if dot(n, (c[0] - mouth[0], c[1] - mouth[1])) > 0:
+            n = (-n[0], -n[1])
+        rails.append((far, mouth, d, n, f))
+    i = 0.5 - CUSH_D
+    wood = [(-0.5, -0.5), (end, -0.5), (end, i), (i, i), (i, end), (-0.5, end)]
+    export(pocket_parts("PocketCorner", wood, c, CORNER_R, funnel(0), funnel(CUSH_D), rails), "PocketCorner")
+
+
+def comet(name, r_tail, r_head, a_tail, sweep, w, z0, z1, mat, steps=10):
+    # flat band along an arc going CLOCKWISE seen from +Z (angle falls from tail to head), drifting from r_tail to r_head:
+    # thin tail, widest near the head, then a pointed tip, so the way it turns reads at a glance
+    verts, faces = [], []
+    for i in range(steps + 1):
+        t = i / steps
+        a = a_tail - sweep * t
+        r = r_tail + (r_head - r_tail) * t
+        h = w * (t / 0.8) ** 0.7 if t < 0.8 else w * (1 - t) / 0.2  # half width
+        for rr in (r - h / 2, r + h / 2):
+            verts += [(rr * math.cos(a), rr * math.sin(a), z0), (rr * math.cos(a), rr * math.sin(a), z1)]
+    for i in range(steps):  # 4 verts per step: inner bottom, inner top, outer bottom, outer top
+        p, q = 4 * i, 4 * (i + 1)
+        faces += [(p + 1, p + 3, q + 3, q + 1), (p, q, q + 2, p + 2), (p, p + 1, q + 1, q), (p + 2, q + 2, q + 3, p + 3)]
+    obj = mesh_object(name, verts, faces)
+    obj.data.materials.append(material(mat))
+    return obj
+
+
+def vortex():
+    # Plate: square teal slab (neighbours join into one field) with a 16-sided funnel sunk in it, darker inside, dark eye.
+    # Arms (separate model, Unity spins it clockwise; mirrored for the counter-clockwise vortex): three rings of comets
+    # going around clockwise, a bit inward, the inner ring offset so they don't line up.
+    reset()
+    slab = chamfer_box("Vortex", (1, 1, 0.1), 0.03, "Vortex")
+    funnel = lathe("c", [(-0.03, 0.09, 1), (-0.01, 0.2, 0), (0.02, 0.33, 0), (0.051, 0.44, 0), (0.2, 0.44, 0)],
+                   ["VortexDeep", "VortexEye"], segments=16)
+    mod = slab.modifiers.new("cut", "BOOLEAN")
+    mod.operation, mod.object, mod.solver, mod.material_mode = "DIFFERENCE", funnel, "EXACT", "TRANSFER"
+    bpy.context.view_layer.objects.active = slab
+    bpy.ops.object.modifier_apply(modifier=mod.name)
+    bpy.data.objects.remove(funnel)
+    export(slab, "Vortex")
+    reset()
+    arms = [comet("c", r, r - 0.05, 2 * math.pi * k / n + off, math.radians(sweep), w, 0, 0.012, "VortexArm")
+            for r, n, off, sweep, w in ((0.4, 3, 0, 75, 0.07), (0.28, 3, math.radians(60), 70, 0.06), (0.16, 2, 0, 80, 0.05))
+            for k in range(n)]
+    export(join(arms, "VortexArms"), "VortexArms")
+
+
+def cannon_parts():
+    # Carriage (static): base plate on the felt, two wooden cheeks, an axle and two spoked-look wheels at the sides.
+    # Barrel (Unity tilts it and kicks it back): cast iron with brass bands, a knob at the breech, a flared muzzle and a dark
+    # bore as wide as the ball (the loaded ball hides in it). Numbers match PoolPhysics.Cannon* / LevelBuilder.ModuleVisual.
+    reset()
+    parts = [lathe("Base", [(0, 0.46, 0), (0.04, 0.46, 0), (0.05, 0.42, 0)], ["CannonBase"], segments=8)]
+    for x in (-0.33, 0.33):
+        cheek = chamfer_box("Cheek", (0.08, 0.7, 0.42), 0.02, "CannonWood", location=(x, 0, 0.3))
+        parts.append(cheek)
+    axle = lathe("Axle", [(-0.45, 0.04, 0), (0.45, 0.04, 0)], ["Brass"], segments=8)
+    axle.rotation_euler = (0, math.radians(90), 0)
+    axle.location = (0, -0.05, 0.2)
+    parts.append(axle)
+    for x in (-0.42, 0.42):
+        wheel = lathe("Wheel", [(-0.04, 0.2, 0), (0.04, 0.2, 0), (0.04, 0.07, 0), (0.06, 0.06, 1), (0.06, 0, 1)], ["CannonWheel", "Brass"], segments=8)
+        wheel.rotation_euler = (0, math.radians(90 if x > 0 else -90), 0)
+        wheel.location = (x, -0.05, 0.2)
+        parts.append(wheel)
+    carriage = join(parts, "CannonCarriage")
+    bpy.context.view_layer.update()
+    pts = [carriage.matrix_world @ v.co for v in carriage.data.vertices]
+    print("CannonCarriage bounds", [round(max(p[k] for p in pts) - min(p[k] for p in pts), 4) for k in range(3)],
+          "min z", round(min(p[2] for p in pts), 4))
+    export(carriage, "CannonCarriage")
+
+    reset()
+    profile = [(0, 0.0, 0), (0.0, 0.07, 0), (0.06, 0.09, 0), (0.08, 0.05, 0),   # breech knob
+               (0.1, 0.3, 1), (0.16, 0.31, 1), (0.17, 0.3, 0),                   # rear brass band
+               (0.6, 0.27, 0), (0.6, 0.3, 1), (0.66, 0.3, 1), (0.66, 0.27, 0),   # middle band
+               (0.84, 0.29, 0), (0.9, 0.34, 1), (0.9, 0.27, 2), (0.45, 0.27, 2)] # flared muzzle, bore
+    export(lathe("CannonBarrel", profile, ["CannonBarrel", "Brass", "Stripe"], segments=8), "CannonBarrel")
+
+
+ALL = dict(Cue=cue, Ball=ball, Pillar=pillar, Spikes=spikes, TimedSpikes=timed_spikes, Fan=fan, FanBlades=fan_blades,
+           Booster=booster, Leg=leg, PortalBlue=lambda: portal("PortalBlue"), PortalOrange=lambda: portal("PortalOrange"),
+           Bumper=bumper, Button=button, Manhole=manhole, Gate=lambda: wall_block("Gate"),
+           TimedWall=lambda: wall_block("TimedWall"), Magnet=magnet, Ice=lambda: dotted("Ice", 11), Sand=lambda: dotted("Sand", 7),
+           Belt=lambda: plate("Belt"), Platform=lambda: plate("Platform", "Felt", 0.2), Lamp=lamp,
+           PocketSide=pocket_side, PocketCorner=pocket_corner, Vortex=vortex, Cannon=cannon_parts)
+
+# names after "--" generate only those models: blender -b -P Blender/make_models.py -- PocketSide PocketCorner
+import sys
+only = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else list(ALL)
+for name in only:
+    ALL[name]()

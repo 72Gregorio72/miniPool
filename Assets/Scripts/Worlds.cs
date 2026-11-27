@@ -6,8 +6,8 @@ public static class Worlds
     public const int LevelsPerWorld = 15;
 
     // the room around the table (LevelBuilder.Room): Open = just a floor fading into the sky; Classic = pool room;
-    // Lagoon = the same pool room in world 2's colors (LevelBuilder.RoomLook)
-    public enum Hall { Open, Classic, Lagoon }
+    // Lagoon / Vegas = the same pool room in world 2's / 3's colors (LevelBuilder.RoomLook)
+    public enum Hall { Open, Classic, Lagoon, Vegas }
 
     public struct Theme
     {
@@ -28,10 +28,13 @@ public static class Worlds
         new() { name = "Laguna", felt = new(0.1f, 0.45f, 0.48f), cushion = new(0.07f, 0.33f, 0.36f), wood = new(0.93f, 0.88f, 0.78f),
             darkWood = new(0.5f, 0.4f, 0.3f), room = new(0.96f, 0.8f, 0.55f), sky = new(0.55f, 0.82f, 0.95f), accent = new(1f, 0.62f, 0.25f),
             hall = Hall.Lagoon, country = "Italia", tournament = "Trofeo della Laguna", city = new(12.3f, 45.4f), },
+        // world 3 (vortex, cannon): deep rose felt, darker than the red modules (button, magnet, spikes), plum and gold wood,
+        // sunset sky (production/levels/mondo-3/layout.md)
+        new() { name = "Tramonto", felt = new(0.62f, 0.18f, 0.28f), cushion = new(0.48f, 0.12f, 0.22f), wood = new(0.3f, 0.16f, 0.25f),
+            darkWood = new(0.18f, 0.09f, 0.15f), room = new(0.4f, 0.2f, 0.35f), sky = new(0.98f, 0.6f, 0.4f), accent = new(1f, 0.55f, 0.35f),
+            hall = Hall.Vegas, country = "Stati Uniti", tournament = "Las Vegas Classic", city = new(-115.1f, 36.2f), },
         new() { name = "Oceano", felt = new(0.1f, 0.42f, 0.78f), cushion = new(0.07f, 0.32f, 0.62f), wood = new(0.93f, 0.88f, 0.78f),
             darkWood = new(0.55f, 0.47f, 0.38f), room = new(0.85f, 0.78f, 0.6f), sky = new(0.45f, 0.75f, 0.92f), accent = new(0.3f, 0.85f, 1f), country = "Australia", tournament = "Sydney Masters", city = new(151.2f, -33.9f), },
-        new() { name = "Tramonto", felt = new(0.85f, 0.3f, 0.32f), cushion = new(0.68f, 0.2f, 0.25f), wood = new(0.3f, 0.16f, 0.25f),
-            darkWood = new(0.18f, 0.09f, 0.15f), room = new(0.4f, 0.2f, 0.35f), sky = new(0.98f, 0.6f, 0.4f), accent = new(1f, 0.55f, 0.35f), country = "Stati Uniti", tournament = "Las Vegas Classic", city = new(-115.1f, 36.2f), },
         new() { name = "Ghiaccio", felt = new(0.55f, 0.85f, 0.92f), cushion = new(0.4f, 0.72f, 0.82f), wood = new(0.92f, 0.95f, 0.98f),
             darkWood = new(0.62f, 0.7f, 0.78f), room = new(0.88f, 0.93f, 0.97f), sky = new(0.78f, 0.88f, 0.96f), accent = new(0.55f, 0.9f, 1f), country = "Islanda", tournament = "Coppa dei Ghiacci", city = new(-21.9f, 64.1f), },
         new() { name = "Notte", felt = new(0.42f, 0.2f, 0.75f), cushion = new(0.32f, 0.14f, 0.6f), wood = new(0.12f, 0.12f, 0.16f),
