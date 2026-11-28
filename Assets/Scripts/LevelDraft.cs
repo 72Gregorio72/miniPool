@@ -46,6 +46,7 @@ public class LevelDraft
         new("Portale aranc.", LevelBuilder.PortalOrange, new Color(1f, 0.6f, 0.2f), 3),
         new("Ghiaccio", 'I', new Color(0.75f, 0.9f, 1f), 3),
         new("Sabbia", 'M', new Color(0.95f, 0.8f, 0.5f), 3),
+        new("Verme della sabbia", LevelBuilder.Worm, new Color(0.72f, 0.55f, 0.28f), 3),
         new("Acqua", LevelBuilder.Water, new Color(0.3f, 0.6f, 1f), 3),
         new("Lava", LevelBuilder.Lava, new Color(1f, 0.4f, 0.1f), 2),
         new("Tombino", 'W', new Color(0.5f, 0.5f, 0.55f), 3),
@@ -54,6 +55,8 @@ public class LevelDraft
         new("Vortice orario", LevelBuilder.Vortex, new Color(0.3f, 0.85f, 0.9f), 3),
         new("Vortice antiorario", LevelBuilder.VortexCcw, new Color(0.3f, 0.7f, 0.95f), 3),
         new("Cannone (R)", LevelBuilder.Cannon, new Color(0.55f, 0.5f, 0.65f), 3),
+        new("Pinguino", LevelBuilder.Penguin, new Color(0.15f, 0.18f, 0.28f), 3),
+        new("Zona pinguino", LevelBuilder.PenguinZone, new Color(0.93f, 0.97f, 1f), 3),
         new("Nastro (R)", 'N', new Color(0.5f, 0.5f, 0.55f), 4),
         new("Piattaforma", LevelBuilder.PlatformTile, new Color(0.4f, 0.8f, 0.65f), 4),
         new("Sega (R)", LevelBuilder.Saw, new Color(0.85f, 0.85f, 0.9f), 4),           // rides its track like a platform
@@ -98,6 +101,9 @@ public class LevelDraft
         [LevelBuilder.Vortex] = "Vortice: la palla che ci passa sopra curva in senso orario, sempre sullo stesso cerchio: una casella = curva di 90°, due file = inversione a U.",
         [LevelBuilder.VortexCcw] = "Vortice antiorario: come il vortice, ma la palla curva in senso antiorario.",
         [LevelBuilder.Cannon] = "Cannone: prende la palla e la spara verso la freccia lungo l'arco tratteggiato, qualunque sia la sua velocità. Gittata: W / S, alzata: Shift+W / S.",
+        [LevelBuilder.Worm] = "Verme della sabbia: frena come la sabbia; la palla che arriva al centro la ingoia un verme e la sputa in un altro verme con lo stesso simbolo (a caso se sono più di uno). Simbolo: W / S (auto = accoppia col verme rimasto da solo).",
+        [LevelBuilder.Penguin] = "Pinguino: la palla che lo tocca la prende in braccio e la posa ferma in una casella libera a caso della zona pinguino col suo simbolo. Simbolo: W / S.",
+        [LevelBuilder.PenguinZone] = "Zona pinguino: le caselle dove il pinguino col suo stesso simbolo posa le palle che prende (anche su piani diversi). Simbolo: W / S (auto = il pinguino che non ha ancora una zona).",
         [LevelBuilder.PlatformTile] = "Piattaforma mobile: niente tavolo sotto, porta chi ci sta sopra. Segue gli estensori; senza, va dritta sul vuoto.",
         [LevelBuilder.Saw] = "Sega: lama che gira e segue gli estensori; la palla che la tocca muore.",
         [LevelBuilder.Track] = "Estensore: pezzo di percorso per piattaforme e seghe; chi ci arriva gira verso la sua direzione. W / S lo girano in su / giù: la piattaforma sale (scende) all'estensore sopra (sotto).",
@@ -502,6 +508,14 @@ public class LevelDraft
         var (topC, topA) = above.TryGetValue(k, out var pile) && pile.Count > 0 ? pile[^1] : (cells.GetValueOrDefault(k), angles.GetValueOrDefault(k));
         if (topC == c) return topA;
         var used = Links(c).ToHashSet();
+        if (c == LevelBuilder.PenguinZone) // a zone goes to a penguin without one, else to the last penguin's symbol
+        {
+            var penguins = Links(LevelBuilder.Penguin).ToList();
+            if (penguins.Count > 0) return LevelBuilder.WithSetting(0, penguins.Where(l => !used.Contains(l)).DefaultIfEmpty(penguins.Max()).First());
+        }
+        if (c == LevelBuilder.Worm) // a worm pairs up with one left alone
+            foreach (var g in Links(c).GroupBy(l => l).OrderBy(g => g.Key))
+                if (g.Count() == 1) return LevelBuilder.WithSetting(0, g.Key);
         int n = 0;
         while (used.Contains(n) && n < LevelBuilder.LinkColors.Length - 1) n++;
         return LevelBuilder.WithSetting(0, n);
@@ -519,6 +533,10 @@ public class LevelDraft
         if (goal > 0 && !rack && !all.Contains(BallChars[goal - 1])) yield return $"Manca la palla del livello: la {goal} (obiettivo da mandare in buca).";
         if (!all.Contains('O')) yield return "Nessuna buca.";
         if (all.Contains(LevelBuilder.PortalBlue) != all.Contains(LevelBuilder.PortalOrange)) yield return "Portale senza il suo compagno: servono il blu e l'arancione.";
+        foreach (var g in Links(LevelBuilder.Worm).GroupBy(l => l))
+            if (g.Count() == 1) yield return $"Verme della sabbia {LevelBuilder.LinkNames[g.Key]} da solo: serve un altro verme con lo stesso simbolo.";
+        foreach (int g in Links(LevelBuilder.Penguin).Distinct())
+            if (!Links(LevelBuilder.PenguinZone).Contains(g)) yield return $"Pinguino {LevelBuilder.LinkNames[g]} senza zona pinguino {LevelBuilder.LinkNames[g]}: non sa dove portare le palle.";
         foreach (int g in Links('G').Distinct())
             if (!Links('K').Contains(g)) yield return $"Cancello {LevelBuilder.LinkNames[g]} senza pulsante {LevelBuilder.LinkNames[g]}: resta sempre chiuso.";
     }

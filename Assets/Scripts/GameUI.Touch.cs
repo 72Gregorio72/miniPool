@@ -41,7 +41,7 @@ public partial class GameUI
 
     static bool touchSeen;
     RectTransform touchHud, touchAim;
-    Action onUndo;
+    Action onUndo, onBack;
     Rect laidOut; // the safe area (in pixels) the UI was fitted to: it changes when the phone turns
 
     void AwakeTouch()
@@ -104,13 +104,14 @@ public partial class GameUI
     }
 
     /// <summary>Every frame from the game: the touch buttons are up while a match is on screen (and the player uses touch).
-    /// undo: the undo button (single player); its action goes to <paramref name="undoAction"/>.</summary>
-    public void SetTouchHud(bool on, bool undo, Action undoAction = null)
+    /// undo: the undo and back buttons (single player); their actions go to <paramref name="undoAction"/> / <paramref name="backAction"/>.</summary>
+    public void SetTouchHud(bool on, bool undo, Action undoAction = null, Action backAction = null)
     {
         on &= TouchMode;
         if (!on && !touchHud) return;
         if (!touchHud) BuildTouchHud();
         onUndo = undoAction;
+        onBack = backAction;
         if (touchHud.gameObject.activeSelf != on) touchHud.gameObject.SetActive(on);
         foreach (var u in undoBtns) if (u && u.activeSelf != undo) u.SetActive(undo);
         // fine aim only while aiming (the cue HUD is up)
@@ -120,10 +121,10 @@ public partial class GameUI
     }
 
     /// <summary>The touch controls, in the order of <see cref="Pads"/>.</summary>
-    public enum Pad { Pause, Undo, Top, LookLeft, LookRight, AimLeft, AimRight, CueUp, CueDown, Spin, Cue }
+    public enum Pad { Pause, Undo, Top, LookLeft, LookRight, AimLeft, AimRight, CueUp, CueDown, Spin, Cue, Back, LookBack }
 
     // label (null = icon only), icon (Icon; null = drawn by SetCue: the HUD cue ball, the cue), size, default spot = a corner
-    // of the safe area (0..1) + offset from it in canvas units. Thumbs: the left one aims and turns the view at the bottom left,
+    // of the safe area (0..1) + offset from it in canvas units. Thumbs: the left one turns the view at the bottom left,
     // the right one shoots, spins and raises the cue at the bottom right; pause, undo and top view (seldom) in the top corners.
     // The cue has no default spot of its own: it stands on the cue ball up to the first button over it (CueAuto).
     static readonly (string label, string icon, Vector2 size, Vector2 corner, Vector2 offset)[] Pads =
@@ -131,17 +132,19 @@ public partial class GameUI
         ("Pausa", "pause", new(96, 84), new(1, 1), new(-64, -56)),
         ("Annulla tiro", "undo", new(124, 96), new(0, 1), new(78, -62)),
         ("Dall'alto", "top", new(124, 96), new(0, 1), new(216, -62)),
-        ("Visuale", "lookL", new(108, 96), new(0, 0), new(70, 200)),
-        ("Visuale", "lookR", new(108, 96), new(0, 0), new(192, 200)),
+        ("Visuale", "lookL", new(108, 96), new(0, 0), new(70, 76)),
+        ("Visuale", "lookR", new(108, 96), new(0, 0), new(192, 76)),
         ("Mira", "aimL", new(108, 108), new(0, 0), new(70, 76)),
         ("Mira", "aimR", new(108, 108), new(0, 0), new(192, 76)),
         (null, "plus", new(80, 74), new(1, 0), new(-232, 160)),
         (null, "minus", new(80, 74), new(1, 0), new(-232, 78)),
         ("Effetto", null, new(130, 130), new(1, 0), new(-110, 120)),
         ("Stecca", null, new(56, 0), new(1, 0), Vector2.zero),
+        ("Indietro", "back", new(124, 96), new(0, 1), new(354, -62)),
+        ("Visuale", "view", new(108, 96), new(0, 0), new(131, 186)),
     };
     // names on the Disponi pulsanti page
-    static readonly string[] PadNames = { "Pausa", "Annulla tiro", "Vista dall'alto", "Visuale a sinistra", "Visuale a destra", "Mira a sinistra", "Mira a destra", "Alza stecca", "Abbassa stecca", "Effetto", "Stecca" };
+    static readonly string[] PadNames = { "Pausa", "Annulla tiro", "Vista dall'alto", "Visuale a sinistra", "Visuale a destra", "Mira a sinistra", "Mira a destra", "Alza stecca", "Abbassa stecca", "Effetto", "Stecca", "Checkpoint precedente", "Rimetti visuale" };
     static readonly Color PadFace = new(0.09f, 0.1f, 0.13f, 0.8f);
     const float PadMin = 0.6f, PadMax = 1.8f;
 
@@ -155,11 +158,13 @@ public partial class GameUI
         public bool Placed => !float.IsNaN(at.x);
     }
 
-    /// <summary>The default layout: every control once, at its default spot.</summary>
+    /// <summary>The default layout: every control once at its default spot, but the fine aim buttons (the finger on the
+    /// table aims; they can still be added from Disponi pulsanti).</summary>
     public static List<PadItem> DefaultPads()
     {
         var l = new List<PadItem>();
-        for (int i = 0; i < Pads.Length; i++) l.Add(new PadItem { pad = (Pad)i });
+        for (int i = 0; i < Pads.Length; i++)
+            if ((Pad)i is not (Pad.AimLeft or Pad.AimRight)) l.Add(new PadItem { pad = (Pad)i });
         return l;
     }
 
@@ -254,6 +259,8 @@ public partial class GameUI
             {
                 case Pad.Pause: PadBtn(at, l, it, () => EscTap = true); break;
                 case Pad.Undo: undoBtns.Add(PadBtn(at, l, it, () => onUndo?.Invoke()).gameObject); break;
+                case Pad.Back: undoBtns.Add(PadBtn(at, l, it, () => onBack?.Invoke()).gameObject); break;
+                case Pad.LookBack: PadBtn(at, l, it, () => { if (Camera.main.TryGetComponent(out OrbitCamera o)) o.LookBack(); }); break;
                 case Pad.Top: PadBtn(at, l, it, () => { if (Camera.main.TryGetComponent(out OrbitCamera o)) o.Top = !o.Top; }); break;
                 case Pad.LookLeft: PadBtn(at, l, it, held: v => TouchLook = -v); break;
                 case Pad.LookRight: PadBtn(at, l, it, held: v => TouchLook = v); break;
@@ -420,11 +427,12 @@ public partial class GameUI
         });
         On(b.gameObject, EventTriggerType.EndDrag, d =>
         {
+            bool binned = OverTrash(d); // before hiding the bin: OverTrash needs it up
             trash.gameObject.SetActive(false);
             padBar.gameObject.SetActive(true);
             padDrag = -1;
             int at = padEdit.IndexOf(it);
-            if (OverTrash(d))
+            if (binned)
             {
                 if (it.pad == Pad.Pause && padEdit.FindAll(x => x.pad == Pad.Pause).Count == 1) { Toast("Serve almeno una pausa"); MakeEditPad(at); MarkPad(); return; }
                 Sfx.Play(Sfx.Kind.Click, 1);
@@ -547,6 +555,10 @@ public partial class GameUI
                 return Mathf.Min(Arc(p, new Vector2(0.1f, -0.1f), 0.55f, -70, 170) - W, Head(p, new Vector2(0.1f, -0.1f), 0.55f, 170));
             case "lookL": // an arc over the ball, arrow to the left: the view turns
                 return Mathf.Min(Mathf.Min(Arc(p, new Vector2(0, -0.35f), 0.65f, 25, 150) - W, Head(p, new Vector2(0, -0.35f), 0.65f, 150)), (p - new Vector2(0, -0.35f)).magnitude - 0.16f);
+            case "back": // two triangles pointing back: rewind
+                return Mathf.Min(Tri(p, new Vector2(-0.7f, 0), new Vector2(0, -0.5f), new Vector2(0, 0.5f)), Tri(p, new Vector2(0, 0), new Vector2(0.7f, -0.5f), new Vector2(0.7f, 0.5f)));
+            case "view": // a ball inside a circling arrow: the view goes back behind the aim
+                return Mathf.Min(Mathf.Min(Arc(p, Vector2.zero, 0.6f, 120, 400) - W, Head(p, Vector2.zero, 0.6f, 400)), p.magnitude - 0.18f);
             case "aimL":
                 return Mathf.Min(Seg(p, new Vector2(0.22f, 0.55f), new Vector2(-0.28f, 0)), Seg(p, new Vector2(-0.28f, 0), new Vector2(0.22f, -0.55f))) - W * 1.2f;
             case "plus":

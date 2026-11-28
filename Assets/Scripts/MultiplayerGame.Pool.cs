@@ -34,7 +34,7 @@ public partial class MultiplayerGame
         if (nine) NineRack();
         PoolBalls();
         poolCueStart = poolCue.transform.position;
-        poolCue.onCueHit = hit => { if (shotRunning && shotFirstHit < 0) shotFirstHit = hit.number; };
+        poolCue.onCueHit = hit => { if (shotRunning && shotFirstHit < 0) shotFirstHit = hit ? hit.number : BallArt.Grey; };
         foreach (var p in players.Values) p.group = 0;
         turn = players.Keys.ElementAt(Random.Range(0, players.Count)); // who breaks
         ballInHand = shotRunning = false;

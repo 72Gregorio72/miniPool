@@ -132,6 +132,10 @@ Tieni anche [SINISTRO] e muovi il mouse: effetto sulla bianca => Also hold [LEFT
 [ROTELLA] zoom   {0} dall'alto   {1} volo libero => [WHEEL] zoom   {0} top view   {1} free flight
 {0} / {1} alzano e abbassano la stecca: dall'alto la bianca gira => {0} / {1} raise and lower the cue: from above the cue ball curves
 Tiro annullato => Shot undone
+Checkpoint precedente => Previous checkpoint
+Checkpoint precedente: vita usata ({0}) => Previous checkpoint: life used ({0})
+Nessun checkpoint precedente => No previous checkpoint
+Rimetti visuale => Reset view
 Tiro annullato: vita usata ({0}) => Shot undone: life used ({0})
 Di nuovo dall'inizio (nessuna vita: non avevi ancora fatto progressi) => Back to the start (no life used: you had no progress yet)
 Vita usata ({0}): torni all'ultimo tiro buono.  {1} = ricomincia da capo => Life used ({0}): back to your last good shot.  {1} = start over
@@ -409,6 +413,14 @@ Ventilatore (R) => Blower (R)
 Vortice orario => Clockwise vortex
 Vortice antiorario => Counter-clockwise vortex
 Cannone (R) => Cannon (R)
+Pinguino => Penguin
+Zona pinguino => Penguin zone
+Verme della sabbia => Sand worm
+Verme della sabbia: frena come la sabbia; la palla che arriva al centro la ingoia un verme e la sputa in un altro verme con lo stesso simbolo (a caso se sono più di uno). Simbolo: W / S (auto = accoppia col verme rimasto da solo). => Sand worm: slows like sand; a ball reaching the center is swallowed by a worm and spat out of another worm with the same symbol (a random one if there are several). Symbol: W / S (auto = pairs with a worm left alone).
+Verme della sabbia {0} da solo: serve un altro verme con lo stesso simbolo. => Sand worm {0} is alone: it needs another worm with the same symbol.
+Pinguino: la palla che lo tocca la prende in braccio e la posa ferma in una casella libera a caso della zona pinguino col suo simbolo. Simbolo: W / S. => Penguin: picks up the ball that touches it and sets it down, still, on a random free cell of the penguin zone with its symbol. Symbol: W / S.
+Zona pinguino: le caselle dove il pinguino col suo stesso simbolo posa le palle che prende (anche su piani diversi). Simbolo: W / S (auto = il pinguino che non ha ancora una zona). => Penguin zone: the cells where the penguin with the same symbol sets down the balls it takes (also across floors). Symbol: W / S (auto = the penguin that has no zone yet).
+Pinguino {0} senza zona pinguino {1}: non sa dove portare le palle. => Penguin {0} without a penguin zone {1}: it has nowhere to take the balls.
 Panno diag. (R) => Diagonal felt (R)
 Panno diagonale: metà panno, metà vuoto, senza sponda: oltre la diagonale la palla cade (gira di 90°). => Diagonal felt: half felt, half empty, no rail: past the diagonal the ball falls (turns by 90°).
 Nastro (R) => Belt (R)

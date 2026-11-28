@@ -8,15 +8,23 @@ public class PadLayoutTests
     public void FormatThenParse_KeepsDuplicatesSpotsAndScales()
     {
         var l = GameUI.DefaultPads();
-        l.Add(new GameUI.PadItem { pad = GameUI.Pad.AimLeft, at = new Vector2(0.25f, 0.5f), scale = 1.4f });
+        l.Add(new GameUI.PadItem { pad = GameUI.Pad.Undo, at = new Vector2(0.25f, 0.5f), scale = 1.4f });
 
         var back = GameUI.ParsePads(GameUI.FormatPads(l));
 
         Assert.AreEqual(l.Count, back.Count);
-        Assert.AreEqual(2, back.FindAll(i => i.pad == GameUI.Pad.AimLeft).Count);
+        Assert.AreEqual(2, back.FindAll(i => i.pad == GameUI.Pad.Undo).Count);
         Assert.AreEqual(new Vector2(0.25f, 0.5f), back[^1].at);
         Assert.AreEqual(1.4f, back[^1].scale, 1e-6f);
         Assert.IsFalse(back[0].Placed); // default spot survives as NaN
+    }
+
+    [Test]
+    public void DefaultPads_HaveNoFineAimButtons()
+    {
+        var l = GameUI.DefaultPads();
+
+        Assert.IsFalse(l.Exists(i => i.pad is GameUI.Pad.AimLeft or GameUI.Pad.AimRight));
     }
 
     [Test]

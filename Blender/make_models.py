@@ -600,12 +600,156 @@ def cannon_parts():
     export(lathe("CannonBarrel", profile, ["CannonBarrel", "Brass", "Stripe"], segments=8), "CannonBarrel")
 
 
+def blob(name, center, radii, mat, segments=8, rings=4):
+    # low-poly ellipsoid: a lathe of a half circle, scaled to radii and moved to center
+    prof = [(-math.cos(math.pi * k / rings), math.sin(math.pi * k / rings) + (1e-3 if k in (0, rings) else 0), 0) for k in range(rings + 1)]
+    obj = lathe(name, prof, [mat], segments)
+    obj.scale = radii
+    obj.location = center
+    return obj
+
+
+def penguin():
+    # Penguin ('?'): chubby chibi with a big round head; the body's front facets are the white belly and face mask, pink
+    # cheeks, big eyes with a sparkle, orange beak and feet, a red scarf with a tail. Faces -Y (front), feet on z = 0,
+    # about 1 tall (LevelBuilder fits it). Unity waddles the whole body.
+    reset()
+    body = lathe("Penguin", [(0.0, 0.22, 0), (0.05, 0.33, 0), (0.22, 0.39, 0), (0.42, 0.37, 0), (0.56, 0.32, 0),
+                             (0.64, 0.31, 0), (0.78, 0.33, 0), (0.9, 0.28, 0), (0.98, 0.16, 0), (1.0, 0.001, 0)], ["Penguin"], segments=12)
+    body.data.materials.append(material("PenguinBelly"))
+    for poly in body.data.polygons:  # white: the 3 front facet columns, belly rows and face rows (not the scarf / top)
+        z = poly.center.z
+        if poly.normal.y < -0.6 and (0.03 < z < 0.52 or 0.68 < z < 0.92):
+            poly.material_index = 1
+    parts = [body, blob("Beak", (0, -0.31, 0.76), (0.065, 0.08, 0.045), "PenguinBeak", segments=6, rings=2)]
+    for x in (-1, 1):
+        parts.append(blob("Eye", (0.1 * x, -0.285, 0.84), (0.045, 0.03, 0.06), "PenguinEye", segments=8, rings=3))
+        parts.append(blob("Sparkle", (0.115 * x, -0.31, 0.865), (0.014, 0.01, 0.016), "PenguinBelly", segments=6, rings=2))
+        parts.append(blob("Cheek", (0.17 * x, -0.25, 0.74), (0.045, 0.02, 0.028), "PenguinCheek", segments=8, rings=2))
+        foot = chamfer_box("Foot", (0.14, 0.2, 0.05), 0.015, "PenguinBeak", location=(0.12 * x, -0.14, 0.025))
+        foot.rotation_euler = (0, 0, math.radians(-12 * x))
+        parts.append(foot)
+        flip = chamfer_box("Flipper", (0.07, 0.17, 0.34), 0.025, "Penguin", location=(0.36 * x, 0.02, 0.3))
+        flip.rotation_euler = (0, math.radians(-20 * x), 0)  # tips out at the bottom
+        parts.append(flip)
+    parts.append(lathe("Scarf", [(0.55, 0.335, 0), (0.67, 0.335, 0)], ["PenguinScarf"], segments=12))
+    tail = chamfer_box("ScarfTail", (0.1, 0.05, 0.22), 0.015, "PenguinScarf", location=(0.2, -0.27, 0.5))
+    tail.rotation_euler = (0, math.radians(-15), 0)
+    parts.append(tail)
+    export(join(parts, "Penguin"), "Penguin")
+
+
+def penguin_zone():
+    # penguin drop zone (':'): flat 1x1 snow slab (no chamfer: tiles merge) with two little trails of three-toed footprints
+    reset()
+    parts = [chamfer_box("PenguinZone", (1, 1, 0.05), 0.0001, "PenguinZone", location=(0, 0, 0.025))]
+    for i, (x, y) in enumerate(((-0.25, -0.3), (-0.08, -0.12), (0.12, 0.06), (0.28, 0.26))):
+        side = 0.07 if i % 2 else -0.07
+        heel = (x + side, y - side)
+        for a in (-40, 0, 40):  # three toes fanning forward (+x +y diagonal) from the heel
+            r = math.radians(45 - a)
+            d, n = (math.cos(r), math.sin(r)), (-math.sin(r), math.cos(r))
+            pts = [(heel[0] + d[0] * u + n[0] * v, heel[1] + d[1] * u + n[1] * v) for u, v in ((0, -0.014), (0.09, -0.014), (0.09, 0.014), (0, 0.014))]
+            parts.append(prism("Toe", pts, 0.05, 0.056, "PenguinPrint"))
+    export(join(parts, "PenguinZone"), "PenguinZone")
+
+
+# ---------- sand worm ('|') ----------
+# Jaws: two half shells hinged at z = 0 (the back), tip toward +z, the mouth (cut plane y = 0) full of teeth. Unity opens them
+# around the hinge (LevelBuilder.ModuleVisual: WormJaw* numbers). Segment: one ring of the body along z, centered.
+WORM_JAW = [(0.0, 0.2), (0.1, 0.25), (0.28, 0.27), (0.44, 0.22), (0.56, 0.12), (0.62, 0.03)]
+
+
+def half_shell(name, profile, up, segments=4):
+    # half lathe around z (angles 0..pi on the +y side when up, else -y), closed by the flat mouth face (y = 0) and the back
+    sgn = 1 if up else -1
+    verts, faces, mats = [], [], []
+    for z, r in profile:
+        for k in range(segments + 1):
+            a = math.pi * k / segments
+            verts.append((r * math.cos(a), sgn * r * math.sin(a), z))
+    n = segments + 1
+    for i in range(1, len(profile)):
+        for k in range(segments):
+            a, b = (i - 1) * n + k, (i - 1) * n + k + 1
+            faces.append((a, b, b + n, a + n))
+            mats.append(0)
+    faces.append(tuple(range(n)))  # back half disc
+    mats.append(0)
+    last = (len(profile) - 1) * n
+    faces.append(tuple(range(last, last + n)))  # tip
+    mats.append(0)
+    faces.append(tuple([i * n for i in range(len(profile))] + [i * n + segments for i in reversed(range(len(profile)))]))  # mouth
+    mats.append(1)
+    obj = mesh_object(name, verts, faces)
+    for m in ("Worm", "WormMouth"):
+        obj.data.materials.append(material(m))
+    for poly, mi in zip(obj.data.polygons, mats):
+        poly.material_index = mi
+    return flat(obj)
+
+
+def tooth(x, z, h, up, inward):
+    # 4-sided pyramid standing on the mouth plane, pointing into the mouth (down for the top jaw), leaning in
+    sgn = -1 if up else 1
+    w = 0.03
+    base = [(x - w, 0.0, z - w), (x + w, 0.0, z - w), (x + w, 0.0, z + w), (x - w, 0.0, z + w)]
+    tip = (x + inward, sgn * h, z)
+    obj = mesh_object("Tooth", base + [tip], [(0, 1, 2, 3), (0, 1, 4), (1, 2, 4), (2, 3, 4), (3, 0, 4)])
+    obj.data.materials.append(material("WormTooth"))
+    return obj
+
+
+def worm_jaw(name, up):
+    reset()
+    prof = WORM_JAW if up else [(z * 0.9, r * 0.9) for z, r in WORM_JAW]
+    parts = [half_shell(name, prof, up)]
+    for z in (0.12, 0.22, 0.32, 0.42, 0.5):  # a row of teeth on each side of the rim, bigger toward the front
+        r = max(rr for zz, rr in prof if abs(zz - z) < 0.12) * (0.9 if up else 0.85)
+        for side in (-1, 1):
+            parts.append(tooth(side * (r - 0.03), z, 0.05 + 0.08 * z, up, -side * 0.03))
+    parts.append(tooth(0.0, 0.55 if up else 0.5, 0.1, up, 0.0))  # a fang at the tip
+    obj = join(parts, name)
+    bpy.context.view_layer.update()
+    pts = [obj.matrix_world @ v.co for v in obj.data.vertices]
+    print(name, "bounds", [(round(min(q[k] for q in pts), 4), round(max(q[k] for q in pts), 4)) for k in range(3)])
+    export(obj, name)
+
+
+def worm_segment():
+    # one ring of the body: plump barrel with a darker ridge at the front, along z; the belly (-y side) paler
+    reset()
+    obj = lathe("WormSegment", [(-0.15, 0.2, 0), (-0.11, 0.23, 0), (0.06, 0.235, 0), (0.1, 0.25, 1), (0.13, 0.25, 1), (0.15, 0.21, 1)],
+                ["Worm", "WormRidge"], segments=8)
+    obj.data.materials.append(material("WormBelly"))
+    for poly in obj.data.polygons:
+        if poly.material_index == 0 and poly.normal.y < -0.6:
+            poly.material_index = 2
+    export(obj, "WormSegment")
+
+
+def worm_sand():
+    # the worm's tile: dark sand (like 'M' but darker) with a low crater ring around the burrow; Unity puts the symbol inside
+    reset()
+    import random
+    rnd = random.Random(5)
+    parts = [chamfer_box("WormSand", (1, 1, 0.05), 0.0001, "WormSand", location=(0, 0, 0.025))]
+    parts.append(lathe("Crater", [(0.05, 0.44, 0), (0.085, 0.38, 0), (0.08, 0.31, 0), (0.05, 0.27, 0)], ["WormSand"], segments=12))
+    for _ in range(8):  # pebbles on the crater
+        a, r = rnd.uniform(0, 2 * math.pi), rnd.uniform(0.3, 0.42)
+        parts.append(chamfer_box("Pebble", (0.04, 0.04, 0.03), 0.008, "WormSandDot", location=(r * math.cos(a), r * math.sin(a), 0.085)))
+    export(join(parts, "WormSand"), "WormSand")
+
+
 ALL = dict(Cue=cue, Ball=ball, Pillar=pillar, Spikes=spikes, TimedSpikes=timed_spikes, Fan=fan, FanBlades=fan_blades,
            Booster=booster, Leg=leg, PortalBlue=lambda: portal("PortalBlue"), PortalOrange=lambda: portal("PortalOrange"),
            Bumper=bumper, Button=button, Manhole=manhole, Gate=lambda: wall_block("Gate"),
            TimedWall=lambda: wall_block("TimedWall"), Magnet=magnet, Ice=lambda: dotted("Ice", 11), Sand=lambda: dotted("Sand", 7),
            Belt=lambda: plate("Belt"), Platform=lambda: plate("Platform", "Felt", 0.2), Lamp=lamp,
-           PocketSide=pocket_side, PocketCorner=pocket_corner, Vortex=vortex, Cannon=cannon_parts)
+           PocketSide=pocket_side, PocketCorner=pocket_corner, Vortex=vortex, Cannon=cannon_parts,
+           Penguin=penguin, PenguinZone=penguin_zone,
+           WormJawUp=lambda: worm_jaw("WormJawUp", True), WormJawDown=lambda: worm_jaw("WormJawDown", False),
+           WormSegment=worm_segment, WormSand=worm_sand)
 
 # names after "--" generate only those models: blender -b -P Blender/make_models.py -- PocketSide PocketCorner
 import sys

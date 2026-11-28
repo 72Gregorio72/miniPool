@@ -5,15 +5,15 @@ using UnityEngine.InputSystem;
 /// WASD and the level editor's keys stay fixed.</summary>
 public static class Keys
 {
-    public enum Act { Undo, AimLeft, AimRight, CueUp, CueDown, TopView, LookBack, FreeFly, Restart, Menu, Next, Outline }
+    public enum Act { Undo, AimLeft, AimRight, CueUp, CueDown, TopView, LookBack, FreeFly, Restart, Menu, Next, Outline, Back }
 
-    static readonly Key[] Defaults = { Key.Backspace, Key.LeftArrow, Key.RightArrow, Key.W, Key.S, Key.T, Key.Q, Key.F, Key.R, Key.M, Key.N, Key.F8 };
+    static readonly Key[] Defaults = { Key.Backspace, Key.LeftArrow, Key.RightArrow, Key.W, Key.S, Key.T, Key.Q, Key.F, Key.R, Key.M, Key.N, Key.F8, Key.B };
 
     /// <summary>Settings page: the name of each action (Italian, translated by Lang).</summary>
     public static readonly string[] Names =
     {
         "Annulla tiro", "Mira a sinistra", "Mira a destra", "Alza stecca", "Abbassa stecca", "Vista dall'alto",
-        "Camera dietro la mira", "Volo libero", "Ricomincia", "Menu", "Livello dopo", "Contorni",
+        "Camera dietro la mira", "Volo libero", "Ricomincia", "Menu", "Livello dopo", "Contorni", "Checkpoint precedente",
     };
 
     public static Key Get(Act a) => (Key)PlayerPrefs.GetInt("MiniPool.key." + a, (int)Defaults[(int)a]);

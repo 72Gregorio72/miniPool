@@ -57,6 +57,207 @@ public class ModuleTests
         Assert.IsTrue(lv.Supports(new Vector3(1.2f, R, 0.2f)), "rail half: still table");
     }
 
+    [Test] public void Penguin_PutsTheBallDownStillOnAFreeZoneCell()
+    {
+        Lane("#0.?..::.#", "* 21 3\n"); // zone at x 6, 7; a grey ball already sits on 7
+        var b = lv.balls.Find(x => x.number == 0);
+        PoolPhysics.Shoot(b, Vector3.right, 3, 0, 0);
+        bool carried = false;
+        for (int i = 0; i < 600 && (b.IsMoving || i == 0); i++)
+        {
+            PoolPhysics.Simulate(lv, 0.01f);
+            carried |= b.penguin;
+        }
+        var p = b.transform.position;
+        Assert.IsTrue(carried, "the penguin took it");
+        Assert.IsFalse(b.IsMoving, "put down still");
+        Assert.IsTrue(b.gameObject.activeSelf && !b.falling);
+        Assert.AreEqual(6, p.x, 1e-3f, "on the free zone cell");
+        Assert.AreEqual(1, p.z, 1e-3f);
+        Assert.AreEqual(R, p.y, 1e-3f, "on the felt");
+    }
+
+    [Test] public void Penguin_TakesTheBallToTheZoneOfItsSymbol()
+    {
+        Lane("#0.?::::.:#", "> 3 1 0 1\n> 9 1 0 1\n"); // blue penguin; zone 4-7 red, 9 blue
+        var b = lv.balls.Find(x => x.number == 0);
+        var start = b.transform.position;
+        for (int k = 0; k < 5; k++) // the spot is random from the clock: a few clocks
+        {
+            b.transform.position = start;
+            lv.time = k * 0.37f;
+            PoolPhysics.Shoot(b, Vector3.right, 3, 0, 0);
+            for (int i = 0; i < 600 && (b.IsMoving || i == 0); i++) PoolPhysics.Simulate(lv, 0.01f);
+            Assert.AreEqual(9, b.transform.position.x, 1e-3f, $"on the blue zone (try {k})");
+        }
+    }
+
+    [Test] public void Penguin_AnotherPenguinTakingTheBall_DoesntMoveThisOne()
+    {
+        Lane("#0.?..:..?..#");
+        var b = lv.balls.Find(x => x.number == 0);
+        var first = lv.modules[new Vector2Int(3, 1)].GetComponent<PenguinModule>();
+        var second = lv.modules[new Vector2Int(9, 1)].GetComponent<PenguinModule>();
+        var flags = System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance;
+        var start = typeof(PenguinModule).GetMethod("Start", flags);
+        var update = typeof(PenguinModule).GetMethod("Update", flags);
+        start.Invoke(first, null);
+        start.Invoke(second, null);
+        var home = first.transform.position;
+        void Run()
+        {
+            PoolPhysics.Simulate(lv, 0.01f);
+            update.Invoke(first, null);
+            update.Invoke(second, null);
+        }
+        PoolPhysics.Shoot(b, Vector3.right, 3, 0, 0); // the first one takes it to the zone at 6
+        for (int i = 0; i < 600 && (b.IsMoving || i == 0); i++) Run();
+        Assert.AreEqual(6, b.transform.position.x, 1e-3f);
+        first.transform.position = home; // walked back (no deltaTime in edit mode)
+        PoolPhysics.Shoot(b, Vector3.right, 3, 0, 0); // then into the second one
+        bool taken = false;
+        for (int i = 0; i < 600 && (b.IsMoving || i == 0); i++)
+        {
+            Run();
+            taken |= b.penguin;
+            Assert.AreEqual(home, first.transform.position, "the first penguin stays home");
+        }
+        Assert.IsTrue(taken, "the second penguin took it");
+    }
+
+    [Test] public void Penguin_CueBallTaken_CountsAsAHit()
+    {
+        Lane("#0.?..::.#");
+        var b = lv.balls.Find(x => x.number == 0);
+        bool hit = false;
+        b.onCueHit = o => hit |= o == null; // null = a penguin
+        PoolPhysics.Shoot(b, Vector3.right, 3, 0, 0);
+        for (int i = 0; i < 100 && !b.penguin; i++) PoolPhysics.Simulate(lv, 0.01f);
+        Assert.IsTrue(b.penguin, "taken");
+        Assert.IsTrue(hit, "reported as a hit");
+    }
+
+    [Test] public void Penguin_ZoneStackedOnIt_StaysAndGetsNoBall()
+    {
+        Lane("#0.?..:..#", "sopra 3 1 :\n"); // zone painted over the penguin too
+        var zone = lv.LayerOf(new Vector2Int(3, 1), ':');
+        Assert.IsNotNull(zone);
+        Assert.IsFalse(zone.go.transform.IsChildOf(lv.modules[new Vector2Int(3, 1)].transform), "not carried by the penguin");
+        var b = lv.balls.Find(x => x.number == 0);
+        PoolPhysics.Shoot(b, Vector3.right, 3, 0, 0);
+        for (int i = 0; i < 600 && (b.IsMoving || i == 0); i++) PoolPhysics.Simulate(lv, 0.01f);
+        Assert.AreEqual(6, b.transform.position.x, 1e-3f, "on the zone cell without the penguin");
+        Assert.IsFalse(b.IsMoving);
+    }
+
+    [Test] public void Worm_FliesTheBallToTheOtherWormOfItsSymbol()
+    {
+        Lane("#0.|...|.|#", "> 3 1 0 0\n> 7 1 0 0\n> 9 1 0 1\n"); // red worms at x 3 and 7, a blue one at 9
+        var b = lv.balls.Find(x => x.number == 0);
+        PoolPhysics.Shoot(b, Vector3.right, 3, 0, 0);
+        bool carried = false;
+        float top = 0;
+        for (int i = 0; i < 600 && (b.IsMoving || i == 0); i++)
+        {
+            PoolPhysics.Simulate(lv, 0.01f);
+            carried |= b.worm;
+            top = Mathf.Max(top, b.transform.position.y);
+        }
+        var p = b.transform.position;
+        Assert.IsTrue(carried, "swallowed");
+        Assert.Greater(top, R + PoolPhysics.WormLift, "flew in an arc");
+        Assert.IsFalse(b.IsMoving, "spat out still");
+        Assert.AreEqual(7, p.x, 1e-3f, "in the red worm, not the blue one");
+        Assert.AreEqual(1, p.z, 1e-3f);
+        Assert.AreEqual(R, p.y, 1e-3f);
+    }
+
+    [Test] public void Worm_Swallowing_ComesUpOnlyFromItsOwnTile()
+    {
+        Lane("#0.|...|.||#", "> 3 1 0 0\n> 7 1 0 0\n> 9 1 0 1\n> 10 1 0 1\n"); // red pair, blue pair
+        var b = lv.balls.Find(x => x.number == 0);
+        PoolPhysics.Shoot(b, Vector3.right, 3, 0, 0);
+        var update = typeof(WormModule).GetMethod("Update", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
+        bool swallowed = false;
+        for (int i = 0; i < 600 && (b.IsMoving || i == 0); i++) // the whole shot, every worm updated as in play mode
+        {
+            PoolPhysics.Simulate(lv, 0.01f);
+            swallowed |= b.worm;
+            foreach (var x in new[] { 3, 7, 9, 10 })
+            {
+                var wm = lv.modules[new Vector2Int(x, 1)].GetComponent<WormModule>();
+                update.Invoke(wm, null);
+                if (x != 3) Assert.IsFalse(wm.worm.gameObject.activeSelf, $"worm at {x} came up (step {i})");
+            }
+        }
+        Assert.IsTrue(swallowed);
+    }
+
+    [Test] public void Worm_AfterItsTurn_StaysDownWhenAnotherWormTakesTheBall()
+    {
+        Lane("#0.|...|....|..|#", "> 3 1 0 0\n> 7 1 0 0\n> 12 1 0 1\n> 15 1 0 1\n"); // red pair, blue pair
+        var b = lv.balls.Find(x => x.number == 0);
+        var red = lv.modules[new Vector2Int(3, 1)].GetComponent<WormModule>();
+        var update = typeof(WormModule).GetMethod("Update", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
+        void Run(int steps)
+        {
+            for (int i = 0; i < steps; i++) { PoolPhysics.Simulate(lv, 0.01f); update.Invoke(red, null); }
+        }
+        PoolPhysics.Shoot(b, Vector3.right, 3, 0, 0); // red 3 -> red 7
+        Run(400);
+        Assert.AreEqual(7, b.transform.position.x, 1e-3f);
+        PoolPhysics.Shoot(b, Vector3.right, 6, 0, 0); // then into the blue worm at 12
+        bool blue = false;
+        for (int i = 0; i < 400; i++)
+        {
+            Run(1);
+            blue |= b.worm;
+            if (b.worm) Assert.IsFalse(red.worm.gameObject.activeSelf, "the red worm came up again");
+        }
+        Assert.IsTrue(blue, $"the blue worm took it (ball at {b.transform.position.x})");
+    }
+
+    [Test] public void Worm_SameShot_EachHoleWorksOnlyOnce()
+    {
+        Lane("#0.|.*.|.#", "> 3 1 0 0\n> 7 1 0 0\n");
+        var cue = lv.balls.Find(x => x.number == 0);
+        var grey = lv.balls.Find(x => x.number != 0);
+        PoolPhysics.Shoot(cue, Vector3.right, 3, 0, 0);
+        for (int i = 0; i < 200 && !cue.worm; i++) PoolPhysics.Simulate(lv, 0.01f);
+        Assert.IsTrue(cue.worm, "the first ball is taken");
+        PoolPhysics.Shoot(grey, Vector3.left, 2, 0, 0); // same shot: rolls over the same hole
+        for (int i = 0; i < 400; i++)
+        {
+            PoolPhysics.Simulate(lv, 0.01f);
+            Assert.IsFalse(grey.worm, "the hole already worked this shot: just sand");
+        }
+    }
+
+    [Test] public void Worm_CueBallTaken_CountsAsAHit()
+    {
+        Lane("#0.|...|.#", "> 3 1 0 0\n> 7 1 0 0\n");
+        var b = lv.balls.Find(x => x.number == 0);
+        bool hit = false;
+        b.onCueHit = o => hit |= o == null; // null = a penguin / worm: a grey ball for the rules
+        PoolPhysics.Shoot(b, Vector3.right, 3, 0, 0);
+        for (int i = 0; i < 200 && !b.worm; i++) PoolPhysics.Simulate(lv, 0.01f);
+        Assert.IsTrue(b.worm, "swallowed");
+        Assert.IsTrue(hit, "reported as a hit");
+    }
+
+    [Test] public void Worm_AloneWithItsSymbol_IsJustSand()
+    {
+        Lane("#0.|...|.#", "> 3 1 0 0\n> 7 1 0 1\n"); // different symbols
+        var b = lv.balls.Find(x => x.number == 0);
+        PoolPhysics.Shoot(b, Vector3.right, 3, 0, 0);
+        for (int i = 0; i < 600 && (b.IsMoving || i == 0); i++)
+        {
+            PoolPhysics.Simulate(lv, 0.01f);
+            Assert.IsFalse(b.worm, "nowhere to go");
+        }
+        Assert.Less(b.transform.position.x, 5, "the sand stopped it");
+    }
+
     [Test] public void Lava_VaporizesTheBall()
     {
         Lane("#0........$#"); // flows 5 tiles toward the ball, not onto it
@@ -325,6 +526,19 @@ public class ModuleTests
         var above = new Dictionary<Vector2Int, List<(char c, int angle)>>();
         var cells = LevelBuilder.ToCells(text, Vector2Int.zero, null, angles, null, null, above);
         Assert.AreEqual(text, LevelBuilder.ToText(cells, out _, null, angles, null, null, above));
+    }
+
+    [Test] public void SetTile_WormOnAWorm_ChangesItsSymbolInsteadOfPiling()
+    {
+        var cells = LevelBuilder.ToCells("###\n#.#\n###\n", Vector2Int.zero);
+        var angles = new Dictionary<Vector2Int, int>();
+        var under = new Dictionary<Vector2Int, char>();
+        var above = new Dictionary<Vector2Int, List<(char c, int angle)>>();
+        var k = new Vector2Int(1, 1);
+        LevelBuilder.SetTile(cells, angles, k, LevelBuilder.Worm, LevelBuilder.WithSetting(0, 0), under, above, true); // red circle
+        Assert.IsTrue(LevelBuilder.SetTile(cells, angles, k, LevelBuilder.Worm, LevelBuilder.WithSetting(0, 1), under, above, true)); // blue square on it
+        Assert.IsFalse(above.ContainsKey(k), "one worm, not a pile of two");
+        Assert.AreEqual(1, LevelBuilder.LinkOf(angles[k]));
     }
 
     [Test] public void SetTile_Stacking_PilesUpAndTheEraserTakesTheTopOff()

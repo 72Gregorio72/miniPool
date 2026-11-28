@@ -3292,3 +3292,148 @@ production/session-logs/.session-end.hash
 production/session-logs/session-log.md
 ---
 
+## Session End: 20261128_121149
+### Uncommitted Changes
+Assets/Scripts/GameManager.cs
+---
+
+## Session End: 20261128_122159
+### Uncommitted Changes
+Assets/Resources/Lang/en.txt
+Assets/Scripts/GameManager.cs
+Assets/Scripts/GameUI.Touch.cs
+Assets/Scripts/Keys.cs
+Assets/Scripts/OrbitCamera.cs
+Assets/Tests/EditMode/TouchIconTests.cs
+production/session-logs/.session-end.hash
+production/session-logs/session-log.md
+---
+
+## Session End: 20261128_122937
+### Uncommitted Changes
+Assets/Resources/Lang/en.txt
+Assets/Scripts/GameManager.cs
+Assets/Scripts/GameUI.Touch.cs
+Assets/Scripts/Keys.cs
+Assets/Scripts/OrbitCamera.cs
+Assets/Tests/EditMode/PadLayoutTests.cs
+Assets/Tests/EditMode/TouchIconTests.cs
+production/session-logs/.session-end.hash
+production/session-logs/session-log.md
+---
+
+## Session End: 20261128_124459
+### Uncommitted Changes
+Assets/Resources/Lang/en.txt
+Assets/Resources/Levels/level30.txt
+Assets/Resources/Levels/level33.txt
+Assets/Resources/Levels/level34.txt
+Assets/Resources/Levels/level35.txt
+Assets/Resources/Levels/level36.txt
+Assets/Scripts/Ball.cs
+Assets/Scripts/GameManager.cs
+Assets/Scripts/GameUI.Touch.cs
+Assets/Scripts/Keys.cs
+Assets/Scripts/LevelBuilder.Modules.cs
+Assets/Scripts/LevelBuilder.cs
+Assets/Scripts/LevelDraft.cs
+Assets/Scripts/OrbitCamera.cs
+Assets/Scripts/PoolPhysics.cs
+Assets/Tests/EditMode/ModuleTests.cs
+Assets/Tests/EditMode/PadLayoutTests.cs
+Assets/Tests/EditMode/TouchIconTests.cs
+Blender/make_models.py
+CLAUDE.md
+production/session-logs/.session-end.hash
+production/session-logs/session-log.md
+---
+
+## Session End: 20261128_125325
+### Uncommitted Changes
+Assets/Resources/Lang/en.txt
+Assets/Resources/Levels/level01.txt
+Assets/Resources/Levels/level30.txt
+Assets/Resources/Levels/level33.txt
+Assets/Resources/Levels/level34.txt
+Assets/Resources/Levels/level35.txt
+Assets/Resources/Levels/level36.txt
+Assets/Scripts/Ball.cs
+Assets/Scripts/GameManager.cs
+Assets/Scripts/GameUI.Touch.cs
+Assets/Scripts/Keys.cs
+Assets/Scripts/LevelBuilder.Modules.cs
+Assets/Scripts/LevelBuilder.cs
+Assets/Scripts/LevelDraft.cs
+Assets/Scripts/MultiplayerGame.Pool.cs
+Assets/Scripts/MultiplayerGame.cs
+Assets/Scripts/OrbitCamera.cs
+Assets/Scripts/PoolPhysics.cs
+Assets/Tests/EditMode/ModuleTests.cs
+Assets/Tests/EditMode/PadLayoutTests.cs
+Assets/Tests/EditMode/TouchIconTests.cs
+Blender/make_models.py
+CLAUDE.md
+production/session-logs/.session-end.hash
+production/session-logs/session-log.md
+---
+
+## Session End: 20261128_130710
+### Uncommitted Changes
+Assets/Resources/Lang/en.txt
+Assets/Resources/Levels/level30.txt
+Assets/Resources/Levels/level33.txt
+Assets/Resources/Levels/level34.txt
+Assets/Resources/Levels/level35.txt
+Assets/Resources/Levels/level36.txt
+Assets/Scripts/Ball.cs
+Assets/Scripts/GameManager.cs
+Assets/Scripts/GameUI.Touch.cs
+Assets/Scripts/Keys.cs
+Assets/Scripts/LevelBuilder.Modules.cs
+Assets/Scripts/LevelBuilder.cs
+Assets/Scripts/LevelDraft.cs
+Assets/Scripts/MultiplayerGame.Pool.cs
+Assets/Scripts/MultiplayerGame.cs
+Assets/Scripts/OrbitCamera.cs
+Assets/Scripts/PoolPhysics.cs
+Assets/Tests/EditMode/ModuleTests.cs
+Assets/Tests/EditMode/PadLayoutTests.cs
+Assets/Tests/EditMode/TouchIconTests.cs
+Blender/make_models.py
+CLAUDE.md
+production/session-logs/.session-end.hash
+production/session-logs/session-log.md
+---
+
+## Session End: 20261128_131705
+### Uncommitted Changes
+Assets/Editor/LevelEditorWindow.cs
+Assets/Resources/Lang/en.txt
+Assets/Resources/Levels/level01.txt
+Assets/Resources/Levels/level30.txt
+Assets/Resources/Levels/level33.txt
+Assets/Resources/Levels/level34.txt
+Assets/Resources/Levels/level35.txt
+Assets/Resources/Levels/level36.txt
+Assets/Scripts/Ball.cs
+Assets/Scripts/GameManager.cs
+Assets/Scripts/GameUI.Touch.cs
+Assets/Scripts/Keys.cs
+Assets/Scripts/LevelBuilder.Modules.cs
+Assets/Scripts/LevelBuilder.cs
+Assets/Scripts/LevelDraft.cs
+Assets/Scripts/LevelEditor.cs
+Assets/Scripts/MultiplayerGame.Pool.cs
+Assets/Scripts/MultiplayerGame.cs
+Assets/Scripts/OrbitCamera.cs
+Assets/Scripts/PoolPhysics.cs
+Assets/Tests/EditMode/ModuleTests.cs
+Assets/Tests/EditMode/PadLayoutTests.cs
+Assets/Tests/EditMode/TouchIconTests.cs
+Blender/make_models.py
+CLAUDE.md
+production/session-logs/.session-end.hash
+production/session-logs/compaction-log.txt
+production/session-logs/session-log.md
+---
+

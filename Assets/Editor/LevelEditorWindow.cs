@@ -586,6 +586,7 @@ public class LevelEditorWindow : EditorWindow
         lv.root.position = new Vector3(min.x, 0, min.y);
         if (!EditingPiece) CueController.AimPreview(lv, d.cueAngle);
         LevelBuilder.CannonMarks(lv);
+        LevelBuilder.LinkMarks(lv);
         foreach (var t in lv.root.GetComponentsInChildren<Transform>(true))
             t.gameObject.hideFlags = HideFlags.DontSave | HideFlags.NotEditable;
         preview = lv.root.gameObject;

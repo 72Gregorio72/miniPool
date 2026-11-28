@@ -379,7 +379,7 @@ public partial class MultiplayerGame : MonoBehaviour
             rend.sharedMaterial = mat;
             if (ghost) rend.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
         }
-        if (number == 0 && net.IsHost) b.onCueHit = hit => { if (p.shooting && p.firstHit < 0) p.firstHit = hit.number; };
+        if (number == 0 && net.IsHost) b.onCueHit = hit => { if (p.shooting && p.firstHit < 0) p.firstHit = hit ? hit.number : BallArt.Grey; };
     }
 
     void BeginRound()

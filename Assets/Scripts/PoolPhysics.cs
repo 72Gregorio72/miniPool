@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.Linq;
 using UnityEngine;
 
 // Custom billiard physics on the table plane: sliding -> rolling transition, rolling resistance,
@@ -104,14 +105,15 @@ public static class PoolPhysics
         hitPath.Clear();
         var balls = lv.balls;
         var saved = new (Vector3 p, Vector3 v, Vector3 w, bool falling, bool airborne, Vector2Int? cell, bool armed, LevelBuilder.Pocket pocket,
-            float belt, bool onBelt, bool carried, System.Action<Ball> onHit, float loaded, Vector3 launch, Vector3 muzzle)[balls.Count];
+            float belt, bool onBelt, bool carried, System.Action<Ball> onHit, float loaded, Vector3 launch, Vector3 muzzle, bool penguin, bool worm)[balls.Count];
         for (int i = 0; i < balls.Count; i++)
         {
             var b = balls[i];
-            saved[i] = (b.transform.position, b.v, b.w, b.falling, b.airborne, b.cell, b.boostArmed, b.pocket, b.beltSpeed, b.onBelt, b.carried, b.onCueHit, b.loaded, b.launch, b.muzzle);
+            saved[i] = (b.transform.position, b.v, b.w, b.falling, b.airborne, b.cell, b.boostArmed, b.pocket, b.beltSpeed, b.onBelt, b.carried, b.onCueHit, b.loaded, b.launch, b.muzzle, b.penguin, b.worm);
             b.onCueHit = null;
         }
         float time = lv.time;
+        var wormsUsed = lv.main.wormsUsed.ToList();
         Ball hit = null;
         cue.onCueHit = o => hit ??= o;
 
@@ -134,10 +136,12 @@ public static class PoolPhysics
             var b = balls[i];
             var s = saved[i];
             b.transform.position = s.p;
-            (b.v, b.w, b.falling, b.airborne, b.cell, b.boostArmed, b.pocket, b.beltSpeed, b.onBelt, b.carried, b.onCueHit, b.loaded, b.launch, b.muzzle) =
-                (s.v, s.w, s.falling, s.airborne, s.cell, s.armed, s.pocket, s.belt, s.onBelt, s.carried, s.onHit, s.loaded, s.launch, s.muzzle);
+            (b.v, b.w, b.falling, b.airborne, b.cell, b.boostArmed, b.pocket, b.beltSpeed, b.onBelt, b.carried, b.onCueHit, b.loaded, b.launch, b.muzzle, b.penguin, b.worm) =
+                (s.v, s.w, s.falling, s.airborne, s.cell, s.armed, s.pocket, s.belt, s.onBelt, s.carried, s.onHit, s.loaded, s.launch, s.muzzle, s.penguin, s.worm);
         }
         lv.time = time;
+        lv.main.wormsUsed.Clear();
+        lv.main.wormsUsed.AddRange(wormsUsed);
         UpdateMoving(lv);
     }
 
@@ -160,6 +164,7 @@ public static class PoolPhysics
             if (!b.gameObject.activeSelf || b.w == Vector3.zero) continue;
             b.transform.rotation = Quaternion.AngleAxis(b.w.magnitude * Mathf.Rad2Deg * time, b.w.normalized) * b.transform.rotation;
         }
+        if (!lv.balls.Exists(b => b.gameObject.activeSelf && b.IsMoving)) lv.main.wormsUsed.Clear(); // the shot is over: every worm again
         ShowMoving(lv, time);
     }
 
@@ -260,6 +265,21 @@ public static class PoolPhysics
         {
             if (!b.gameObject.activeSelf || predict && Resting(b)) continue;
             var p = b.transform.position;
+            if (b.loaded > 0 && (b.penguin || b.worm)) // carried by a penguin / in a sand worm's mouth, then put down still
+            {
+                b.loaded -= dt;
+                b.transform.position = b.penguin ? PenguinPath(b.launch, b.muzzle, PenguinTime(b.launch, b.muzzle) - Mathf.Max(b.loaded, 0)).ball
+                    : WormPath(b.launch, b.muzzle, WormTime(b.launch, b.muzzle) - Mathf.Max(b.loaded, 0));
+                if (b.loaded > 0) continue;
+                b.loaded = 0;
+                if (!predict && b.worm) Juice.Dust(b.muzzle - Vector3.up * R, LevelBuilder.WormSandColor);
+                b.penguin = b.worm = false;
+                b.transform.position = b.muzzle;
+                b.v = b.w = Vector3.zero;
+                b.cell = null;
+                if (!predict) Sfx.Play(Sfx.Kind.Land, 0.4f);
+                continue;
+            }
             if (b.loaded > 0) // inside a cannon's barrel: still and hidden, then out of the muzzle
             {
                 b.loaded -= dt;
@@ -310,7 +330,7 @@ public static class PoolPhysics
             }
 
             if (b.falling || b.airborne) b.v.y -= G * dt;
-            else Cloth(b, dt, Has(lv.ModulesAt(p), 'I', out _) ? 'I' : Has(lv.ModulesAt(p), 'M', out _) ? 'M' : '.');
+            else Cloth(b, dt, Has(lv.ModulesAt(p), 'I', out _) ? 'I' : Has(lv.ModulesAt(p), 'M', out _) || Has(lv.ModulesAt(p), LevelBuilder.Worm, out _) ? 'M' : '.'); // a worm's tile is sand
             p += b.v * dt;
 
             if (b.airborne && b.v.y < 0)
@@ -498,6 +518,7 @@ public static class PoolPhysics
             Kill(lv, b, ref p, plat != null ? LevelBuilder.Level.CellOf(plat.path[0]) : c, predict);
             return;
         }
+        if (Has(felt, LevelBuilder.Penguin, out float penguinAngle) && TakenByPenguin(lv, b, ref p, c, LevelBuilder.LinkOf(penguinAngle), predict)) return;
         if (plat != null)
         {
             p += plat.velocity * dt; // rides along
@@ -548,7 +569,14 @@ public static class PoolPhysics
             if (LevelBuilder.BoostChars.IndexOf(f.c) >= 0) boost = LevelBuilder.AngleDir(f.angle);
         bool cannon = Has(felt, LevelBuilder.Cannon, out float cannonAngle);
         bool manhole = Has(felt, 'W', out _);
-        if (entered) b.boostArmed = boost != Vector3.zero || cannon || manhole;
+        bool worm = Has(felt, LevelBuilder.Worm, out float wormAngle);
+        if (entered) b.boostArmed = boost != Vector3.zero || cannon || manhole || worm;
+        // sand worm: armed on entering, swallows the ball at the center (no other worm of its symbol: it's just sand)
+        if (worm && boost == Vector3.zero && b.boostArmed && Vector3.Dot(new Vector3(p.x - c.x, 0, p.z - c.y), h) >= 0)
+        {
+            b.boostArmed = false;
+            if (SwallowedByWorm(lv, b, ref p, c, LevelBuilder.LinkOf(wormAngle), predict)) return;
+        }
         // cannon: armed on entering like a booster; at the center it fires the ball in a fixed arc, whatever its speed
         if (cannon && boost == Vector3.zero && b.boostArmed && Vector3.Dot(new Vector3(p.x - c.x, 0, p.z - c.y), h) >= 0)
         {
@@ -607,6 +635,155 @@ public static class PoolPhysics
                 Juice.Punch(dst, to.Value, Vector3.one * 1.15f);
             }
         }
+    }
+
+    // penguin: reach of its body from the cell's center, walking speed, ball center above its feet while carried, time to pick
+    // the ball up / put it down, length and height of a hop
+    public const float PenguinReach = 0.4f, PenguinSpeed = 3.5f, PenguinHold = LevelBuilder.PenguinHeight + R - 0.04f,
+        PenguinPick = 0.35f, PenguinPut = 0.3f, PenguinStep = 0.22f, PenguinHop = 0.05f;
+
+    /// <summary>The penguin's feet (its cell's felt point) for a ball taken at from (on its cell, rolling on the felt).</summary>
+    public static Vector3 PenguinHome(Vector3 from) => new(Mathf.Round(from.x), from.y - R, Mathf.Round(from.z));
+
+    /// <summary>Seconds a penguin carries a ball taken at from to to (pick up, walk, put down).</summary>
+    public static float PenguinTime(Vector3 from, Vector3 to)
+    {
+        var d = to - Vector3.up * R - PenguinHome(from);
+        return PenguinPick + new Vector2(d.x, d.z).magnitude / PenguinSpeed + PenguinPut;
+    }
+
+    /// <summary>Penguin's feet and the ball it carries, t s after taking it at from, walking straight to to (the ball's
+    /// spot on the zone): it lifts the ball over its head, waddles there hopping, puts it down.</summary>
+    // shortcut: it walks straight over anything (rails, holes, floors in between); path around obstacles if levels need it
+    public static (Vector3 feet, Vector3 ball) PenguinPath(Vector3 from, Vector3 to, float t)
+    {
+        var home = PenguinHome(from);
+        var goal = to - Vector3.up * R;
+        var hold = Vector3.up * PenguinHold;
+        if (t < PenguinPick)
+        {
+            float k = Mathf.SmoothStep(0, 1, t / PenguinPick);
+            return (home, Vector3.Lerp(from, home + hold, k) + Vector3.up * (0.15f * Mathf.Sin(k * Mathf.PI)));
+        }
+        var d = goal - home;
+        float dist = new Vector2(d.x, d.z).magnitude, walk = dist / PenguinSpeed;
+        if (t < PenguinPick + walk)
+        {
+            float k = (t - PenguinPick) / walk;
+            var feet = Vector3.Lerp(home, goal, k) + Vector3.up * (PenguinHop * Mathf.Abs(Mathf.Sin(k * dist / PenguinStep * Mathf.PI)));
+            return (feet, feet + hold);
+        }
+        float q = Mathf.SmoothStep(0, 1, (t - PenguinPick - walk) / PenguinPut);
+        return (goal, Vector3.Lerp(goal + hold, to, q));
+    }
+
+    // a ball reaching the penguin on cell c is taken to a random free cell of the penguin zone (same pick in Predict and
+    // the real shot: it depends on the physics clock). False = no zone, or the penguin is already carrying one.
+    static bool TakenByPenguin(LevelBuilder.Level lv, Ball b, ref Vector3 p, Vector2Int c, int link, bool predict)
+    {
+        float dx = p.x - c.x, dz = p.z - c.y;
+        var main = lv.main;
+        if (dx * dx + dz * dz > PenguinReach * PenguinReach) return false;
+        var home = new Vector3(c.x, p.y - R, c.y);
+        foreach (var o in main.balls)
+            if (o.penguin && o.loaded > 0 && (PenguinHome(o.launch) - home).sqrMagnitude < 0.01f) return false; // busy
+        // a ball put on a penguin's cell would be taken again
+        var cells = main.penguinZone.Where(z => z.link == link && !main.penguins.Exists(q => (q - z.cell).sqrMagnitude < 0.01f)).Select(z => z.cell).ToList(); // its own zone
+        if (cells.Count == 0) return false;
+        b.launch = p;
+        b.muzzle = PickSpot(main, b, cells, c) + Vector3.up * R;
+        b.loaded = PenguinTime(b.launch, b.muzzle);
+        b.penguin = true;
+        b.v = b.w = Vector3.zero;
+        b.boostArmed = false;
+        b.onCueHit?.Invoke(null); // the cue ball hitting a penguin = hitting a grey ball: not a foul
+        if (!predict)
+        {
+            Sfx.Play(Sfx.Kind.Bumper, 0.5f);
+            var pm = lv.ModuleAt<PenguinModule>(c); // also up a pile
+            if (pm) pm.Carry(b);
+        }
+        return true;
+    }
+
+    // a random one of cells (felt points) with no ball on it and no carried ball heading there; all full: any of them
+    // shortcut: a full set drops onto a ball (they push apart); fine while there are more spots than balls sent there
+    static Vector3 PickSpot(LevelBuilder.Level main, Ball b, List<Vector3> cells, Vector2Int c)
+    {
+        bool Free(Vector3 z)
+        {
+            var at = z + Vector3.up * R;
+            foreach (var o in main.balls)
+            {
+                if (o == b || !o.gameObject.activeSelf || o.falling) continue;
+                var q = (o.penguin || o.worm) && o.loaded > 0 ? o.muzzle : o.transform.position; // another carried ball's drop counts as taken
+                if (new Vector2(q.x - at.x, q.z - at.z).sqrMagnitude < 4 * R * R && Mathf.Abs(q.y - at.y) < LevelBuilder.FloorStep / 2) return false;
+            }
+            return true;
+        }
+        var free = cells.Where(Free).ToList();
+        if (free.Count == 0) free = cells;
+        // same pick in Predict and in the real shot: from the physics clock
+        uint h = (uint)Mathf.RoundToInt(main.time * 1000) * 2654435761u ^ (uint)(b.number * 40503 + c.x * 73856093 + c.y * 19349663);
+        h ^= h >> 15;
+        return free[(int)(h % (uint)free.Count)];
+    }
+
+    // sand worm: lifts the ball out of the sand, flies it in an arc this high (+ per tile of distance), dives it into the other worm
+    public const float WormRise = 0.3f, WormLift = 0.5f, WormSpeed = 5f, WormMinFlight = 0.5f, WormDive = 0.3f, WormArc = 0.6f, WormArcPerTile = 0.25f;
+
+    /// <summary>Seconds a sand worm carries a ball from from to to (both on the felt + R).</summary>
+    public static float WormTime(Vector3 from, Vector3 to)
+    {
+        var d = to - from;
+        return WormRise + Mathf.Max(WormMinFlight, new Vector2(d.x, d.z).magnitude / WormSpeed) + WormDive;
+    }
+
+    /// <summary>The ball (= the worm's mouth) t s after a worm swallowed it at from: up out of the sand, an arc to above to,
+    /// down into it. Outside 0..WormTime the mouth goes on straight down under the sand (WormModule draws the body there).</summary>
+    public static Vector3 WormPath(Vector3 from, Vector3 to, float t)
+    {
+        var up = Vector3.up;
+        float rise = WormRiseSpeed;
+        if (t < 0) return from + up * (rise * t);
+        if (t < WormRise) return from + up * (WormLift * Mathf.Sin(t / WormRise * Mathf.PI / 2));
+        var d = to - from;
+        float dist = new Vector2(d.x, d.z).magnitude, flight = Mathf.Max(WormMinFlight, dist / WormSpeed), k = (t - WormRise) / flight;
+        if (k < 1) return Vector3.Lerp(from, to, k) + up * (WormLift + 4 * (WormArc + WormArcPerTile * dist) * k * (1 - k));
+        float q = (t - WormRise - flight) / WormDive;
+        if (q < 1) return to + up * (WormLift * Mathf.Cos(q * Mathf.PI / 2));
+        return to - up * (rise * (t - WormRise - flight - WormDive));
+    }
+
+    public const float WormRiseSpeed = WormLift / WormRise * Mathf.PI / 2; // how fast the mouth leaves (and goes back into) the sand
+
+    // a ball reaching a worm's center: swallowed and flown to another worm of the same symbol (a random free one).
+    // False = no other worm of its symbol: the tile is just sand.
+    static bool SwallowedByWorm(LevelBuilder.Level lv, Ball b, ref Vector3 p, Vector2Int c, int link, bool predict)
+    {
+        var main = lv.main;
+        var home = new Vector3(c.x, p.y - R, c.y);
+        bool Used(Vector3 q) => main.wormsUsed.Exists(u => (u - q).sqrMagnitude < 0.01f);
+        if (Used(home)) return false; // once per hole per shot: its sand only
+        var cells = main.worms.Where(w => w.link == link && (w.cell - home).sqrMagnitude > 0.01f && !Used(w.cell)).Select(w => w.cell).ToList();
+        if (cells.Count == 0) return false;
+        p = home + Vector3.up * R;
+        b.launch = p;
+        b.muzzle = PickSpot(main, b, cells, c) + Vector3.up * R;
+        b.loaded = WormTime(b.launch, b.muzzle);
+        main.wormsUsed.Add(home);
+        main.wormsUsed.Add(b.muzzle - Vector3.up * R);
+        b.worm = true;
+        b.v = b.w = Vector3.zero;
+        b.onCueHit?.Invoke(null); // the cue ball taken by a worm = hitting a grey ball: not a foul (as the penguin)
+        if (!predict)
+        {
+            Sfx.Play(Sfx.Kind.Manhole, 0.7f);
+            Juice.Dust(home, LevelBuilder.WormSandColor);
+            var wm = lv.ModuleAt<WormModule>(c);
+            if (wm) wm.Carry(b, main);
+        }
+        return true;
     }
 
     // timed spikes on the ball's cell that are up now

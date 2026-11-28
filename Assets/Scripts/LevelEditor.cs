@@ -1122,6 +1122,7 @@ public class LevelEditor : MonoBehaviour
         previewMin = min;
         CueController.AimPreview(lv, d.cueAngle);
         LevelBuilder.CannonMarks(lv);
+        LevelBuilder.LinkMarks(lv);
         preview = lv;
     }
 

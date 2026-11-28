@@ -12,13 +12,17 @@ using UnityEngine;
 //   } / { vertical track piece (up / down): leads to the track piece on the same cell one floor up / down
 //   @ saw (kills like spikes, rides its track)   = track piece: platforms and saws follow a chain of them (TrackPath)
 //   ~ / ) vortex (bends a moving ball's path clockwise / counter-clockwise)   ( cannon (catches the ball and fires it in a fixed arc along its angle)
+//   ? penguin (takes the ball that hits it and carries it to a random free cell of the penguin zone :)
+//   | sand worm (sand; a ball reaching its center is swallowed and flown to another worm of its symbol)
 // Look: one prefab per module in Resources/Modules (editable in Unity); without it, the procedural look below.
 public static partial class LevelBuilder
 {
-    public const string ModuleChars = "X><^VJSTYIMWKGLQNZ_=@%!&}{~();$"; // floor modules (felt under them)
+    public const string ModuleChars = "X><^VJSTYIMWKGLQNZ_=@%!&}{~();$?:|"; // floor modules (felt under them)
     public const char Block = 'P', Ramp = 'S', PortalBlue = 'T', PortalOrange = 'Y', PlatformTile = 'H', Gate = 'G', TimedWall = 'L';
     public const char Bridge = '_', WindFan = 'U', Track = '=', Saw = '@', TimedWallInv = '%', TimedSpikes = '!', TimedSpikesInv = '&', TrackUp = '}', TrackDown = '{';
     public const char Vortex = '~', VortexCcw = ')', Cannon = '('; // ) = vortex turning the other way (same prefab, mirrored)
+    public const char Penguin = '?', PenguinZone = ':'; // the zone's cells are where penguins drop the balls they take
+    public const char Worm = '|'; // sand worm: linked by symbol like gates and buttons
 
     /// <summary>A track piece: flat (=, along its angle) or vertical (}, { = one floor up / down).</summary>
     public static bool IsTrack(char c) => c is Track or TrackUp or TrackDown;
@@ -42,7 +46,7 @@ public static partial class LevelBuilder
         [Gate] = "Gate", [TimedWall] = "TimedWall", [TimedWallInv] = "TimedWallInv", ['Q'] = "Bumper", ['N'] = "Belt", ['Z'] = "Magnet", [PlatformTile] = "Platform",
         [Bridge] = "Bridge", [WindFan] = "WindFan", [Track] = "Track", [Saw] = "Saw",
         [TimedSpikes] = "TimedSpikes", [TimedSpikesInv] = "TimedSpikesInv", [TrackUp] = "TrackUp", [TrackDown] = "TrackDown",
-        [Vortex] = "Vortex", [VortexCcw] = "Vortex", [Cannon] = "Cannon",
+        [Vortex] = "Vortex", [VortexCcw] = "Vortex", [Cannon] = "Cannon", [Penguin] = "Penguin", [PenguinZone] = "PenguinZone", [Worm] = "Worm",
     };
 
     public static Vector3 AngleDir(float deg) => Quaternion.Euler(0, deg, 0) * Vector3.forward;
@@ -54,7 +58,7 @@ public static partial class LevelBuilder
     public static int WithSetting(int a, int setting) => DegOf(a) + 360 * Mathf.Max(0, setting);
     /// <summary>The angle turned by `by` degrees, its setting kept.</summary>
     public static int Turned(int a, int by) => WithSetting(DegOf(a) + by, SettingOf(a));
-    public static bool Linked(char c) => c is 'K' or Gate;
+    public static bool Linked(char c) => c is 'K' or Gate or Worm or Penguin or PenguinZone;
     /// <summary>Tiles whose angle int is stored: oriented ones and the linked gates / buttons.</summary>
     public static bool HasAngle(char c) => IsOriented(c) || Linked(c);
     // gate / button colors, in the order they are placed (no violet or green: those are the timed walls)
@@ -118,7 +122,7 @@ public static partial class LevelBuilder
         if (lv.movers.Count > movers) l.mover = lv.movers[^1];
         else if (lv.walls.Count > walls) l.wall = lv.walls[^1];
         if (lv.platforms.Count > plats) l.saw = lv.platforms[^1];
-        if (below?.go && l.go && l.mover == null && l.saw == null)
+        if (below?.go && l.go && l.mover == null && l.saw == null && below.c != Penguin) // a penguin walks away: what's on its cell stays
         {
             // on a wall that starts down its look is down too: on its top
             if (below.mover != null) l.go.transform.position = new Vector3(pos.x, below.go.transform.position.y + BlockHeight, pos.z);
@@ -155,7 +159,15 @@ public static partial class LevelBuilder
         public readonly List<char> riders = new(); // spikes / sand / ice piled on a platform, carried with it
     }
 
+    /// <summary>Editors only (never in a game): the symbol of each sand worm, penguin and penguin zone, in its link color.</summary>
+    public static void LinkMarks(Level lv)
+    {
+        foreach (var (t, link, h) in lv.main.linkMarks)
+            if (t) Tint(Symbol(lv.root, link, lv.root.InverseTransformPoint(t.position + Vector3.up * h), Quaternion.identity, 0.42f), "Symbol", link);
+    }
+
     /// <summary>Editors only (never in a game): each cannon's arc as white dashes, from the muzzle to where the ball lands on the cannon's floor.</summary>
+
     public static void CannonMarks(Level lv)
     {
         foreach (var sheet in lv.sheets ?? new List<Level> { lv })
@@ -251,7 +263,7 @@ public static partial class LevelBuilder
         return symbolMeshes[shape] = m;
     }
 
-    static void Symbol(Transform parent, int shape, Vector3 pos, Quaternion rot, float size)
+    static GameObject Symbol(Transform parent, int shape, Vector3 pos, Quaternion rot, float size)
     {
         var go = new GameObject("Symbol", typeof(MeshFilter), typeof(MeshRenderer));
         go.transform.SetParent(parent, false);
@@ -261,6 +273,7 @@ public static partial class LevelBuilder
         var r = go.GetComponent<MeshRenderer>();
         r.sharedMaterial = Mat("Symbol", SymbolColor);
         r.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+        return go;
     }
 
     // on a 1×1 block `height` tall: on top and on the four sides (the camera is often low, the sides read better)
@@ -296,7 +309,7 @@ public static partial class LevelBuilder
         var go = ModuleObject(c);
         go.transform.SetParent(lv.root, false);
         go.transform.SetPositionAndRotation(cell, rot);
-        if (c is 'I' or 'M') // 8 looks from the cell (quarter turn + mirror), so a big field doesn't repeat
+        if (c is 'I' or 'M' or PenguinZone) // 8 looks from the cell (quarter turn + mirror), so a big field doesn't repeat
         {
             int h = (key.x * 73856093) ^ (key.y * 19349663);
             h ^= h >> 13;
@@ -330,6 +343,20 @@ public static partial class LevelBuilder
                 if (cm && cm.barrel && tilt > 0) cm.barrel.localRotation = Quaternion.Euler(PoolPhysics.CannonElevation - tilt, 0, 0) * cm.barrel.localRotation; // around the pivot, as PoolPhysics.CannonShot
                 break;
             case PortalBlue: lv.portalBlue = key; break;
+            // penguin, zone, worm: their symbols only show in the editors (LinkMarks)
+            case Penguin:
+                go.transform.rotation = Quaternion.Euler(0, 180, 0); // faces the camera's side
+                lv.main.penguins.Add(cell);
+                lv.main.linkMarks.Add((go.transform, LinkOf(ang), PenguinHeight + 0.05f));
+                break;
+            case PenguinZone:
+                lv.main.penguinZone.Add((cell, LinkOf(ang)));
+                lv.main.linkMarks.Add((go.transform, LinkOf(ang), SlabHeight + 0.004f));
+                break;
+            case Worm:
+                lv.main.worms.Add((cell, LinkOf(ang)));
+                lv.main.linkMarks.Add((go.transform, LinkOf(ang), SlabHeight + 0.004f));
+                break;
             case PortalOrange: lv.portalOrange = key; break;
             case Gate: case TimedWall: case TimedWallInv:
                 bool inv = c == TimedWallInv; // starts down
@@ -629,6 +656,49 @@ public static partial class LevelBuilder
                 var gun = Visual("CannonBarrel", PrimitiveType.Cylinder, PoolPhysics.CannonPivot, new Vector3(0.63f, PoolPhysics.CannonHalf * 2, 0.63f),
                     Quaternion.Euler(90 - PoolPhysics.CannonElevation, 0, 0), CannonColor, root); // its length (up) tipped toward +z (Module tilts it to the tile's elevation)
                 root.gameObject.AddComponent<CannonModule>().barrel = gun.transform;
+                break;
+            case Penguin: // chubby penguin facing +z, PenguinHeight tall; Body waddles (PenguinModule)
+                var body = new GameObject("Body").transform;
+                body.SetParent(root, false);
+                Visual("Penguin", PrimitiveType.Capsule, up * PenguinHeight / 2, new Vector3(0.75f, 1, 0.77f) * PenguinHeight, id, PenguinColor, body);
+                root.gameObject.AddComponent<PenguinModule>().body = body;
+                break;
+            case PenguinZone: // snow slab with footprints (tiles merge like ice)
+                Visual("PenguinZone", PrimitiveType.Cube, up * SlabHeight / 2, new Vector3(1, SlabHeight, 1), id, SnowColor, root);
+                break;
+            case Worm: // dark sand with a crater; the worm under it (hidden until it takes a ball, WormModule moves it)
+                Visual("WormSand", PrimitiveType.Cube, up * 0.045f, new Vector3(1, 0.09f, 1), id, WormSandColor, root);
+                var worm = new GameObject("Worm").transform;
+                worm.SetParent(root, false);
+                var head = new GameObject("Head").transform;
+                head.SetParent(worm, false);
+                // jaws (make_models.py worm_jaw, scaled WormJawScale): hinge at the back of the mouth, the ball in the middle
+                var jaws = new Transform[2];
+                for (int k = 0; k < 2; k++)
+                {
+                    var hinge = new GameObject(k == 0 ? "JawUp" : "JawDown").transform;
+                    hinge.SetParent(head, false);
+                    hinge.localPosition = Vector3.back * WormHinge;
+                    // Blender bounds: x, y (up), z (length) of each jaw
+                    var (bx, y0, y1, jl) = k == 0 ? (0.54f, -0.1f, 0.27f, 0.62f) : (0.486f, -0.243f, 0.1f, 0.558f);
+                    Visual(k == 0 ? "WormJawUp" : "WormJawDown", PrimitiveType.Cube, hinge.position + new Vector3(0, (y0 + y1) / 2, jl / 2) * WormJawScale,
+                        new Vector3(bx, jl, y1 - y0) * WormJawScale, Quaternion.Euler(90, 0, 0), WormColor, hinge);
+                    jaws[k] = hinge;
+                }
+                var wormSet = root.gameObject.AddComponent<WormModule>();
+                wormSet.head = head;
+                wormSet.jawUp = jaws[0];
+                wormSet.jawDown = jaws[1];
+                wormSet.segments = new Transform[WormSegments];
+                for (int k = 0; k < WormSegments; k++)
+                {
+                    var s = new GameObject("Segment" + k).transform;
+                    s.SetParent(worm, false);
+                    Visual("WormSegment", PrimitiveType.Cylinder, Vector3.zero, new Vector3(0.5f, 0.3f, 0.5f) * (1.3f * WormRing(k)), Quaternion.Euler(90, 0, 0), WormColor, s);
+                    wormSet.segments[k] = s;
+                }
+                worm.gameObject.SetActive(false);
+                wormSet.worm = worm;
                 break;
         }
         return root.gameObject;

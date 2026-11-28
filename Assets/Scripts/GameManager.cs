@@ -22,8 +22,10 @@ public class GameManager : MonoBehaviour
     // single player: infinite lives. A shot that would restart the level puts everything back at the checkpoint = after the
     // last clean shot (one life used), or at the start if there was none (free: no progress lost); R / pause = start, lives reset.
     int livesUsed;
-    (List<(Ball b, Vector3 pos, Quaternion rot, Vector3 scale, Vector2Int? cell)> balls, float time, int shots, int foulsLeft)? beforeShot;
-    bool takeCheckpoint, checkpointIsStart; // next shot saves the checkpoint (start, or after a clean shot); is it the start?
+    // every checkpoint of this run, oldest (the start) first: the last is the one a foul goes back to, Back goes further
+    readonly List<(List<(Ball b, Vector3 pos, Quaternion rot, Vector3 scale, Vector2Int? cell)> balls, float time, int shots, int foulsLeft)> checkpoints = new();
+    bool takeCheckpoint; // next shot saves the checkpoint (start, or after a clean shot)
+    bool checkpointIsStart => checkpoints.Count == 1;
     bool atCheckpoint; // the balls are where the checkpoint has them: nothing to undo
     int Goal => customText != null ? 8 : Worlds.BallOf(levelIndex);
     List<int> levels; // indices of the levelNN files in Resources/Levels, sorted
@@ -39,6 +41,7 @@ public class GameManager : MonoBehaviour
 
     // per-shot record
     int firstHit;
+    Ball followBall; // numbered ball the cue hit first: the camera follows it until the shot ends
     readonly List<int> potted = new();
     readonly List<int> lost = new(); // left the table without a pocket (fell off, spikes)
 
@@ -214,14 +217,19 @@ public class GameManager : MonoBehaviour
             SetState(State.GameOver);
             return;
         }
-        cue.onCueHit = b => { if (firstHit < 0) firstHit = b.number; };
+        cue.onCueHit = b =>
+        {
+            if (firstHit >= 0) return;
+            firstHit = b ? b.number : BallArt.Grey; // null = a penguin took it
+            if (b && b.number is >= 1 and <= 15) followBall = b;
+        };
         cueCtl.cue = cue;
         cueCtl.level = level;
         cueCtl.guide = !HardMode;
         cueCtl.guideHit = false; // only the cue ball's line
         run.Begin(LevelBuilder.FoulsOf(text));
         livesUsed = 0;
-        beforeShot = null;
+        checkpoints.Clear();
         takeCheckpoint = true;
         atCheckpoint = true;
         par = LevelBuilder.ParOf(text);
@@ -310,12 +318,12 @@ public class GameManager : MonoBehaviour
     {
         if (takeCheckpoint)
         {
-            checkpointIsStart = beforeShot == null;
-            beforeShot = (level.balls.Select(b => (b, b.transform.position, b.transform.rotation, b.transform.localScale, b.cell)).ToList(), level.time, run.shots, run.foulsLeft);
+            checkpoints.Add((level.balls.Select(b => (b, b.transform.position, b.transform.rotation, b.transform.localScale, b.cell)).ToList(), level.time, run.shots, run.foulsLeft));
             takeCheckpoint = false;
         }
         atCheckpoint = false;
         firstHit = -1;
+        followBall = null;
         run.Shot();
         potted.Clear();
         lost.Clear();
@@ -327,7 +335,7 @@ public class GameManager : MonoBehaviour
     {
         ui.SetHint(state == State.Aiming && !paused && !(cueCtl.orbit && cueCtl.orbit.Free) ? Hint() : null);
         if (state is not (State.Menu or State.Editor)) Camera.main.fieldOfView = GameUI.GameFov(gameFov, Camera.main.aspect); // follows the phone turning
-        if (state != State.Multiplayer) ui.SetTouchHud(state is State.Aiming or State.Rolling && !paused, true, Undo);
+        if (state != State.Multiplayer) ui.SetTouchHud(state is State.Aiming or State.Rolling && !paused, true, Undo, Back);
         if (state is State.Multiplayer or State.Editor) return; // MultiplayerGame / LevelEditor drive
         if (state == State.Menu) { MenuCamera(); return; }
         var kb = Keyboard.current;
@@ -349,13 +357,16 @@ public class GameManager : MonoBehaviour
         int next = NextLevel();
         if (Keys.Down(Keys.Act.Next) && state == State.GameOver && next > 0) StartLevel(next);
         if (Keys.Down(Keys.Act.Undo)) Undo();
+        if (Keys.Down(Keys.Act.Back)) Back();
 
         if (level == null) return;
         PoolPhysics.Simulate(level, Mathf.Min(Time.deltaTime, 0.05f));
-        // camera follows the cue ball (OrbitCamera smooths it); not below the felt, so a pocketed cue doesn't drag it down
-        if (cue && cue.gameObject.activeSelf && cueCtl.orbit)
+        // camera follows the cue ball, or during the shot the numbered ball it hit (OrbitCamera smooths it, so it glides back
+        // to the cue when the shot ends); not below the felt, so a pocketed ball doesn't drag it down
+        var focus = state == State.Rolling && followBall ? followBall : cue;
+        if (focus && focus.gameObject.activeSelf && cueCtl.orbit)
         {
-            var p = cue.transform.position;
+            var p = focus.transform.position;
             cueCtl.orbit.follow = new Vector3(p.x, Mathf.Max(p.y, Ball.Radius), p.z);
         }
         if (state != State.Rolling) return;
@@ -415,15 +426,30 @@ public class GameManager : MonoBehaviour
     /// While aiming after a clean shot = undo that shot; while the balls roll = undo this one.</summary>
     void Undo()
     {
-        if (paused || beforeShot == null || state is not (State.Aiming or State.Rolling) || state == State.Aiming && atCheckpoint) return;
+        if (paused || checkpoints.Count == 0 || state is not (State.Aiming or State.Rolling) || state == State.Aiming && atCheckpoint) return;
         takeCheckpoint = false; // the checkpoint stays the one we go back to
         Rewind(true);
     }
 
-    // a life: balls, clock (timed walls, platforms), shots and fouls as they were before the last shot
-    void Rewind(bool undo = false)
+    /// <summary>Back (B / touch button): to the checkpoint before the one the player is at, always using a life. Aiming after a
+    /// clean shot (the spot is a checkpoint not saved yet) = the last saved one; otherwise the one before it.</summary>
+    void Back()
     {
-        var (balls, time, shots, foulsLeft) = beforeShot.Value;
+        if (paused || state is not (State.Aiming or State.Rolling)) return;
+        bool unsaved = state == State.Aiming && takeCheckpoint && !atCheckpoint;
+        if (!unsaved)
+        {
+            if (checkpoints.Count < 2) { ui.Toast("Nessun checkpoint precedente"); return; }
+            checkpoints.RemoveAt(checkpoints.Count - 1);
+        }
+        takeCheckpoint = false;
+        Rewind(back: true);
+    }
+
+    // a life: balls, clock (timed walls, platforms), shots and fouls as they were before the last shot
+    void Rewind(bool undo = false, bool back = false)
+    {
+        var (balls, time, shots, foulsLeft) = checkpoints[^1];
         foreach (var b in level.balls) b.gameObject.SetActive(false); // nothing new appears during a shot, but be safe
         level.balls.Clear();
         foreach (var (b, pos, rot, scale, cell) in balls)
@@ -439,8 +465,9 @@ public class GameManager : MonoBehaviour
         run.shots = shots;
         run.foulsLeft = foulsLeft;
         atCheckpoint = true;
-        if (!checkpointIsStart) livesUsed++;
-        if (undo) ui.Toast(checkpointIsStart ? "Tiro annullato" : $"Tiro annullato: vita usata ({livesUsed})");
+        if (!checkpointIsStart || back) livesUsed++;
+        if (back) ui.Toast($"Checkpoint precedente: vita usata ({livesUsed})");
+        else if (undo) ui.Toast(checkpointIsStart ? "Tiro annullato" : $"Tiro annullato: vita usata ({livesUsed})");
         else if (checkpointIsStart) ui.Toast("Di nuovo dall'inizio (nessuna vita: non avevi ancora fatto progressi)");
         else ui.Toast($"Vita usata ({livesUsed}): torni all'ultimo tiro buono.  {Keys.Name(Keys.Act.Restart)} = ricomincia da capo");
         SetState(State.Aiming);

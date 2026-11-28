@@ -26,6 +26,9 @@ public class OrbitCamera : MonoBehaviour
 
     public Vector3 AimDirection => Quaternion.Euler(0, yaw, 0) * Vector3.forward;
 
+    /// <summary>Glide the view back behind the aim (Q / touch button).</summary>
+    public void LookBack() { if (look != 0) { look = 0; blend = 0; } }
+
     public void Snap() { pivot = follow; look = 0; }
 
     public bool Top { get => top; set { if (value != top) ToggleTop(); } }
@@ -85,7 +88,7 @@ public class OrbitCamera : MonoBehaviour
         yaw += turn * (fine ? 2f : 30f) * dt + GameUI.TouchTurn * 3f * dt; // touch fine aim: 3 degrees a second
         look += GameUI.TouchLook * 70f * dt; // touch view buttons: the camera turns, the aim stays
         if (Keys.Down(Keys.Act.TopView)) ToggleTop();
-        if (Keys.Down(Keys.Act.LookBack) && look != 0) { look = 0; blend = 0; } // glide back behind the aim
+        if (Keys.Down(Keys.Act.LookBack)) LookBack();
 
         var target = top && wholeTable ? table.center : follow;
         // soft follow: lags a fast-rolling ball a little instead of snapping to it

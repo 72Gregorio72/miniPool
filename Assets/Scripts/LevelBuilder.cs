@@ -93,6 +93,11 @@ public static partial class LevelBuilder
         public readonly List<TimedSpikesModule> timedSpikes = new();
         public readonly List<Platform> platforms = new();
         public readonly List<(Vector2Int cell, float radius, float pull)> magnets = new();
+        public readonly List<(Vector3 cell, int link)> penguinZone = new(); // main only: felt point and symbol of every penguin zone cell, all floors
+        public readonly List<(Transform t, int link, float height)> linkMarks = new(); // main only: symbols the editors draw (LinkMarks)
+        public readonly List<Vector3> penguins = new();    // main only: felt point of every penguin (no drop on their cells)
+        public readonly List<(Vector3 cell, int link)> worms = new(); // main only: felt point and symbol of every sand worm, all floors
+        public readonly List<Vector3> wormsUsed = new(); // main only: worms that came up or took a ball in this shot (once each per shot)
         public readonly Dictionary<Vector2Int, GameObject> modules = new(); // module prefab instance per cell
         public readonly Dictionary<Vector2Int, List<(Vector3 air, float y)>> wind = new(); // wind fans: acceleration on the cells ahead, at the height of the felt they blow over
 
@@ -295,7 +300,7 @@ public static partial class LevelBuilder
     public const string UnderTag = "sotto";
 
     // modules that stand on the table instead of replacing it: on felt, on a rail or on a bridge's deck
-    public const string OnTopChars = "X><^VJTYIMWKGLQNZPU=@%!&}{~();$";
+    public const string OnTopChars = "X><^VJTYIMWKGLQNZPU=@%!&}{~();$?:|";
 
     public static bool OnTop(char c) => OnTopChars.IndexOf(c) >= 0;
 
@@ -574,6 +579,13 @@ public static partial class LevelBuilder
         {
             if (!above.TryGetValue(cell, out var pile)) pile = new();
             var (topC, topA) = pile.Count > 0 ? pile[^1] : (bottom, angles.GetValueOrDefault(cell));
+            if (topC == Worm && c == Worm) // a worm on a worm changes its symbol: two in one cell would take the ball to both symbols
+            {
+                if (topA == angle) return false;
+                if (pile.Count > 0) pile[^1] = (c, angle);
+                else angles[cell] = angle;
+                return true;
+            }
             if (1 + pile.Count >= MaxStack || (topC == c && (!oriented || topA == angle))) return false; // full, or the same one again (a drag)
             if (c is PortalBlue or PortalOrange) RemovePortal(cells, above, c);
             pile.Add((c, oriented ? angle : 0));
@@ -1022,6 +1034,14 @@ public static partial class LevelBuilder
     static readonly Color PlatformColor = new(0.35f, 0.75f, 0.6f);
     static readonly Color VortexColor = new(0.1f, 0.62f, 0.7f), VortexArmColor = new(0.7f, 1f, 0.95f), VortexDeepColor = new(0.05f, 0.38f, 0.5f), VortexEyeColor = new(0.03f, 0.12f, 0.2f), CannonColor = new(0.2f, 0.22f, 0.28f), CannonBaseColor = new(0.35f, 0.3f, 0.4f),
         CannonWoodColor = new(0.55f, 0.3f, 0.15f), CannonWheelColor = new(0.4f, 0.2f, 0.1f);
+    public const float PenguinHeight = 0.7f;
+    public const float WormJawScale = 1.3f, WormHinge = 0.4f; // jaws: model scale, hinge behind the mouth's center (the ball)
+    public const int WormSegments = 16;
+    /// <summary>Size of the worm's body ring k (1 = full): the last 5 thin out to a point.</summary>
+    public static float WormRing(int k) => k < WormSegments - 5 ? 1 : 1 - 0.13f * (k - WormSegments + 6);
+    public static readonly Color WormSandColor = new(0.72f, 0.55f, 0.28f);
+    static readonly Color WormColor = new(0.66f, 0.5f, 0.32f);
+    static readonly Color PenguinColor = new(0.1f, 0.13f, 0.22f), PenguinBelly = new(0.97f, 0.97f, 0.94f), PenguinBeak = new(1f, 0.6f, 0.12f), SnowColor = new(0.93f, 0.97f, 1f);
     static readonly Color LampShadeColor = new(0.05f, 0.32f, 0.2f), LampGlowColor = new(1f, 0.86f, 0.55f), BrassColor = new(0.85f, 0.65f, 0.25f);
 
     // Blender material name -> color (Unity's FBX import colors aren't reliable in URP)
@@ -1035,6 +1055,10 @@ public static partial class LevelBuilder
         ["PortalBlue"] = PortalBlueColor, ["PortalOrange"] = PortalOrangeColor, ["PortalCore"] = PortalCoreColor, ["PortalBlueGlow"] = PortalBlueGlow, ["PortalBlueSwirl"] = PortalBlueSwirl, ["PortalOrangeGlow"] = PortalOrangeGlow, ["PortalOrangeSwirl"] = PortalOrangeSwirl, ["Ice"] = IceColor, ["Sand"] = SandColor, ["IceDot"] = new(0.3f, 0.65f, 0.95f), ["SandDot"] = new(0.8f, 0.58f, 0.2f),
         ["Grate"] = GrateColor, ["ButtonCap"] = ButtonColor, ["Gate"] = GateColor, ["TimedWall"] = TimedColor, ["Bumper"] = BumperColor, ["BumperBase"] = BeltColor,
         ["Belt"] = BeltColor, ["Magnet"] = MagnetColor, ["Platform"] = PlatformColor, ["Vortex"] = VortexColor, ["VortexArm"] = VortexArmColor, ["VortexDeep"] = VortexDeepColor, ["VortexEye"] = VortexEyeColor, ["CannonBarrel"] = CannonColor, ["CannonBase"] = CannonBaseColor, ["CannonWood"] = CannonWoodColor, ["CannonWheel"] = CannonWheelColor, ["Stripe"] = new(0.12f, 0.12f, 0.14f),
+        ["Penguin"] = PenguinColor, ["PenguinBelly"] = PenguinBelly, ["PenguinBeak"] = PenguinBeak, ["PenguinEye"] = new(0.03f, 0.03f, 0.05f), ["PenguinCheek"] = new(1f, 0.55f, 0.65f),
+        ["Worm"] = WormColor, ["WormBelly"] = new(0.88f, 0.76f, 0.56f), ["WormRidge"] = new(0.46f, 0.33f, 0.2f), ["WormMouth"] = new(0.6f, 0.12f, 0.16f),
+        ["WormTooth"] = new(0.98f, 0.96f, 0.88f), ["WormSand"] = WormSandColor, ["WormSandDot"] = new(0.5f, 0.36f, 0.17f),
+        ["PenguinScarf"] = new(0.9f, 0.16f, 0.22f), ["PenguinZone"] = SnowColor, ["PenguinPrint"] = new(0.58f, 0.72f, 0.9f),
         ["LampShade"] = LampShadeColor, ["LampGlow"] = LampGlowColor, ["Brass"] = BrassColor,
     };
 
