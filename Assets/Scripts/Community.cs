@@ -11,10 +11,19 @@ public static class Community
     /// <summary>A published level as the server shows it to this player.</summary>
     public class Entry
     {
-        public string id, name, author, text;
+        public string id, name, author, authorId, text;
         public long date; // ms since 1970 (UTC)
         public int plays, likes;
-        public bool liked, mine;
+        public bool liked, mine, reported;
+    }
+
+    /// <summary>Today's daily challenge (UTC day): entry null = nothing published yet; claimed = its coins already paid today.</summary>
+    public class Daily
+    {
+        public string day;
+        public Entry entry;
+        public bool claimed;
+        public int coins;
     }
 
     /// <summary>Longest level text the server takes (same as community.js).</summary>
@@ -23,7 +32,8 @@ public static class Community
     /// <summary>List order: newest, most liked, most played.</summary>
     public static readonly (string key, string label)[] Sorts = { ("new", "Nuovi"), ("likes", "Più piaciuti"), ("plays", "Più giocati") };
 
-    static async Task<T> Call<T>(string action, Dictionary<string, object> args = null)
+    /// <summary>One action of the "community" script (also CloudSync and Profile).</summary>
+    public static async Task<T> Call<T>(string action, Dictionary<string, object> args = null)
     {
         await Net.SignIn();
         args ??= new Dictionary<string, object>();
@@ -51,4 +61,12 @@ public static class Community
 
     /// <summary>Takes one of this player's levels off the community.</summary>
     public static Task<Entry> Unpublish(string id) => Call<Entry>("unpublish", new Dictionary<string, object> { ["id"] = id });
+
+    /// <summary>Reports a level (not your own): with community.js REPORT_HIDE reports from different players it leaves the lists.</summary>
+    public static Task<Entry> Report(string id) => Call<Entry>("report", new Dictionary<string, object> { ["id"] = id });
+
+    public static Task<Daily> GetDaily() => Call<Daily>("daily");
+
+    /// <summary>The daily challenge was won: the coins it pays (0 = already paid today).</summary>
+    public static async Task<int> DailyDone() => (await Call<Daily>("dailyDone")).coins;
 }

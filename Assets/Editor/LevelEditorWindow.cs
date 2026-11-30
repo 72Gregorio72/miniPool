@@ -255,12 +255,12 @@ public class LevelEditorWindow : EditorWindow
         {
             int sel = EditingPiece ? -1 : System.Array.IndexOf(indices, level);
             int pick = EditorGUILayout.Popup(sel, indices.Select(i =>
-                $"Mondo {Worlds.WorldOf(i) + 1} {Worlds.ThemeOf(Worlds.WorldOf(i)).name}/Livello {Worlds.BallOf(i)}").ToArray());
+                $"Mondo {Worlds.WorldOf(i) + 1} {Worlds.ThemeOf(Worlds.WorldOf(i)).name}/" + (Worlds.IsSecret(i) ? "Livello segreto" : $"Livello {Worlds.BallOf(i)}")).ToArray());
             if (pick != sel && pick >= 0 && ConfirmDiscard()) Load(indices[pick]);
             if (GUILayout.Button("Nuovo") && ConfirmDiscard())
             {
                 piece = null;
-                level = indices.Length == 0 ? 1 : indices.Max() + 1;
+                level = indices.Count(i => !Worlds.IsSecret(i)) == 0 ? 1 : indices.Where(i => !Worlds.IsSecret(i)).Max() + 1; // secret levels (101..) are made by hand
                 SetText(DefaultTable + "8 36 15\n", Vector2Int.zero);
                 d.SetGoal(Worlds.BallOf(level));
                 Changed();

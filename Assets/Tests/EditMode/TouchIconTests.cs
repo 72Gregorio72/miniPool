@@ -5,7 +5,8 @@ using UnityEngine;
 // and an R icon is its L mirrored.
 public class TouchIconTests
 {
-    static readonly string[] Names = { "pause", "top", "undo", "lookL", "lookR", "aimL", "aimR", "plus", "minus", "home", "bin", "check", "frame", "back", "view" };
+    static readonly string[] Names = { "pause", "top", "undo", "lookL", "lookR", "aimL", "aimR", "plus", "minus", "home", "bin", "check", "frame", "back", "view",
+        "build", "edit", "erase", "ballX", "grid", "pick", "fill", "rect", "mirror", "rotL", "rotR" };
 
     [Test]
     public void Icons_HaveInkInside_AndEmptyCorners()

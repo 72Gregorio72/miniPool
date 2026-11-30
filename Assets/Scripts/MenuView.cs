@@ -57,9 +57,22 @@ public class MenuView : MonoBehaviour
     /// <summary>Where skin `i` of `count` sits on the table centered on `center`: rows along the table (+x is up on the skin camera), last row centered.</summary>
     public Vector3 SkinSpot(int i, int count, Vector3 center)
     {
-        int cols = Mathf.Max(1, skinColumns), rows = (count + cols - 1) / cols, row = i / cols, col = i % cols;
+        int cols = SkinColumns(count), rows = (count + cols - 1) / cols, row = i / cols, col = i % cols;
         int inRow = Mathf.Min(cols, count - row * cols);
         return new Vector3(center.x + ((rows - 1) / 2f - row) * skinSpacing.y, Ball.Radius * skinBallScale, center.z - (col - (inRow - 1) / 2f) * skinSpacing.x);
+    }
+
+    /// <summary>Balls per row on the skin table: at most 6 rows, more skins = more columns.</summary>
+    public int SkinColumns(int count) => Mathf.Max(1, skinColumns, (count + 5) / 6);
+
+    /// <summary>The pool table widened so `count` skins fit across it with a ball of margin to the cushions; same length.
+    /// `shift` = how far its center moved along +z from the 9-row table the skin camera frames (the camera slides by it).</summary>
+    public string SkinTable(int count, out int shift)
+    {
+        int rows = Mathf.Max(9, Mathf.CeilToInt((SkinColumns(count) - 1) * skinSpacing.x + 3) | 1); // odd: same center as the 9-row table + shift
+        shift = (rows - 9) / 2;
+        string rail = "O########O########O", felt = "#" + new string('.', 17) + "#";
+        return rail + "\n" + string.Concat(System.Linq.Enumerable.Repeat(felt + "\n", rows)) + rail;
     }
 
 #if UNITY_EDITOR
@@ -97,6 +110,8 @@ public class MenuView : MonoBehaviour
         if (text == null) return;
         previewState = PanelState();
         LevelBuilder.SetTheme(Worlds.ThemeOf(0));
+        int shift = 0;
+        if ((previewState & 4) != 0) text = SkinTable(BallArt.Skins.Length, out shift);
         var lv = LevelBuilder.Build(previewState != 0 ? text.Split("---")[0] : text, "MenuPreview");
         preview = lv.root;
         LevelBuilder.Room(lv);
@@ -113,6 +128,7 @@ public class MenuView : MonoBehaviour
                 b.transform.localScale = Vector3.one * skinBallScale;
             }
         // the skin page has its own camera: the Game view and the canvas follow the panel being edited
+        preview.position += Vector3.back * shift; // the wider skin table centered where the skin camera looks
         bool skinPage = (previewState & 4) != 0 && skinView;
         if (skinView) skinView.enabled = skinPage;
         if (view) view.enabled = !skinPage;

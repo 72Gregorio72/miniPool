@@ -46,6 +46,51 @@ Colonne: kind | tenere/rifare | prompt completo | durata chiesta (s) | max tenut
 | Button | Tenere: breve; verificare solo che non abbia coda | "Single click of a pressed plastic arcade button, short hard 'tk-clk', close-miked, dry, studio-recorded single hit" | 0.5 | 0.15 | 0.8 | 3 | 0.6 |
 | Gate | Rifare: "stone gate" produce rumble lungo e sporco; tagliato a 0.55 s suona mozzo. Meglio "thunk" meccanico corto, niente trascinamento | "Short heavy mechanical 'chunk-thud' of a small block sliding into place, solid low thunk with a quick grind at the start, clean cutoff, close-miked, dry, studio-recorded single sound" | 0.5 | 0.4 | 0.75 | 4 | 0.65 |
 
+### 2.2b Moduli nuovi (2026-11-30)
+
+Stessa famiglia dei moduli: materiali veri nominati, colpo asciutto, morti leggibili ma mai macabre. Prompt completi (3 varianti A/B/C) in `Tools/make_sfx.mjs`. Volume = misura RMS attiva dopo il taglio (picco sempre -0.9 dBFS), confrontata coi moduli esistenti (Spikes -17..-20, Fan/Boost/Manhole -9..-18 dB).
+
+| Kind | Quando | Chiesta | Max | Infl. | Pitch | Vol | Note QC |
+|---|---|---|---|---|---|---|---|
+| Saw | sega `@` uccide la palla (`Kill`) | 0.5 | 0.45 | 0.75 | 4 | 0.7 | 0.19 / 0.36 / 0.40 s, -15..-18 dB |
+| WormIn | il verme ingoia la palla | 0.7 | 0.55 | 0.7 | 4 | 0.65 | 3 × 0.55 s, -14..-16 dB |
+| WormOut | la palla risputata nella sabbia dell'altro verme | 0.5 | 0.35 | 0.75 | 4 | 0.55 | v3 rifatta (era -26 dB, 10 dB sotto le altre) |
+| PenguinTake | il pinguino prende la palla (prima: Bumper) | 0.5 | 0.45 | 0.7 | 3 | 0.6 | 0.45 / 0.27 / 0.25 s |
+| PenguinPut | il pinguino posa la palla sulla neve (prima: Land) | 0.5 | 0.3 | 0.8 | 4 | 0.5 | 0.22..0.3 s |
+| Splash | palla che entra in acqua (prima: Land) | 0.5 | 0.45 | 0.75 | 5 | 0.65 | v1 rifatta (era -25 dB), ora 0.07 s "plunk" |
+| Lava | palla vaporizzata dalla lava (prima: Spikes) | 0.7 | 0.6 | 0.7 | 4 | 0.85 | tutte -21.5 dB: guadagno alzato a 0.85 |
+| SpikesTimed | punte a tempo `!`/`&` che salgono/scendono (prima: Gate); la morte resta Spikes | 0.5 | 0.25 | 0.8 | 4 | 0.4 | si ripete ogni periodo: volume basso |
+| Vortex | palla che entra in un vortice da fuori | 0.5 | 0.5 | 0.7 | 4 | 0.5 | v3 rifatta due volte (-22.8 → -17 dB) |
+| Wind | palla che entra nel vento di un ventilatore `U` da fuori | 0.5 | 0.45 | 0.7 | 5 | 0.5 | 3 × 0.45 s, -16..-18 dB |
+
+Tutti: attacco a 0 ms, ultimo campione 0 (dissolvenza), nessuna clip scartata da `Sfx.Clean` (durate ≤ Max).
+
+### 2.2c Suoni continui (loop, `Sfx.Loop`)
+
+`node Tools/make_sfx.mjs --loop [Nome]`: loop da 4 s (`loop: true`, stereo), take in `production/audio/sfx-e-musica/loops/`, la scelta normalizzata a -20 dB RMS (picco max -0.4) in `Assets/Resources/Audio/Loop/<Nome>.wav`. Mai tagliati da `Sfx.Clean`. In gioco `Sfx.Loops` (dopo ogni `PoolPhysics.Simulate`, mai in `Predict`) somma per palla: nastro che la porta davvero 0.6, piattaforma sotto 0.6, ghiaccio 0.2 + v/8, sabbia (anche verme) 0.2 + v/4; volume max 1 × `LoopGain` (0.35 / 0.3 / 0.35 / 0.25), sfumato in 0.25 s, pitch 0.9–1.1 col livello.
+
+| Loop | Take scelto | Perché |
+|---|---|---|
+| Belt | Belt1 | giunzione 0.8× il passo medio, livello costante (CV 0.02) |
+| Ice | Ice1 (2° giro) | il 1° prompt ("icy ring") dava ghiaccio che scricchiola (picchi a 0 dBFS, ±25 dB ogni 100 ms): rifatto con "even, smooth, airy sliding hiss" |
+| Sand | Sand1 | più regolare di Sand2 (CV 0.21 contro 0.34), giunzione 0.5×; cresta alta, resta a -25 dB RMS |
+| Platform | Platform2 | giunzione 1.3×, inizio/fine a 0.6 dB |
+
+## 3b. Musica per mondo (2026-11-30)
+
+`Sfx.PlayMusic(world)`: crossfade di 1.2 s tra due AudioSource. Regola: livelli, editor e online = il mondo dei colori del tavolo (`GameManager.ApplyWorld`, online la skin del tavolo dell'host); menu (home, mappa, skin, impostazioni, multiplayer) = `MusicMenu`; selezione livelli di un mondo = la musica di quel mondo (la sua stanza). File: `MusicMenu.wav`, `Music1.wav` (Classic), `Music2.wav` (Laguna), `Music3.wav` (Tramonto); `Music.wav` resta come riserva se ne manca uno.
+
+Generazione: prompt Menu / Classic / Lagoon / Vegas in `make_sfx.mjs` (`--music`). **I crediti ElevenLabs sono finiti dopo i due take del menu** (quota 10000 del piano), quindi per i mondi si è scelto tra i take già generati (prompt A/B/C, stesso mondo sonoro). Criteri: (1) salto alla giunzione fine→inizio < 3× il passo medio tra campioni (nessun clic), (2) livello del primo e dell'ultimo mezzo secondo entro 2 dB (niente scalino al giro), (3) livello stabile o con una variazione periodica di frase, (4) carattere del prompt vicino al mondo. Tutti normalizzati a -16.7 dB RMS (= `Music.wav` di prima).
+
+| Brano | Take | Giunzione | Inizio/fine | Carattere |
+|---|---|---|---|---|
+| Menu | Menu2 | 1.4× | -16.6 / -15.4 | organo morbido e pad, il più costante (CV 0.04). Menu1 scartato: 6 dB di scalino alla giunzione |
+| Mondo 1 Classic | A1 (= vecchio `Music.wav`) | 0.9× | -20.1 / -17.0 | organo lounge "smoky card table": la sala classica tiene il brano già noto |
+| Mondo 2 Laguna | B2 | 2.7× | -16.2 / -16.5 | "woozy", piano elettrico e synth ondeggiante: acqua. B1 scartato: 21 campioni saturi |
+| Mondo 3 Tramonto | C1 | 1.6× | -15.6 / -17.0 | jazz-funk con basso groovy, pulsazione regolare ogni 5 s (2 battute): il più "Vegas" dei take. C2 scartato: 6 dB di scalino |
+
+Da fare quando tornano i crediti: generare Classic / Lagoon / Vegas coi prompt dedicati (`node Tools/make_sfx.mjs --music Classic Lagoon Vegas`) e riascoltare: la scelta sopra è fatta con l'analisi, non con l'orecchio.
+
 ### 2.3 UI e feedback (famiglia "stilizzata, tonale")
 
 Tonalità: tutto in Do maggiore; note ricorrenti Do-Mi-Sol-Do. Durate molto più corte di ora: il jingle lungo stanca al decimo restart.

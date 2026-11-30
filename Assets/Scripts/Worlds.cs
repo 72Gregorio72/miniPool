@@ -41,8 +41,14 @@ public static class Worlds
             darkWood = new(0.07f, 0.07f, 0.1f), room = new(0.1f, 0.08f, 0.16f), sky = new(0.05f, 0.04f, 0.1f), accent = new(0.85f, 0.45f, 1f), country = "Giappone", tournament = "Tokyo Night Cup", city = new(139.7f, 35.7f), },
     };
 
-    public static int WorldOf(int level) => (level - 1) / LevelsPerWorld;          // 0-based
-    public static int BallOf(int level) => (level - 1) % LevelsPerWorld + 1;       // 1..15
+    // secret levels: one per world, files level101 (world 1), level102... after all the normal ones; they open with every crown
+    // of their world (GameManager.SecretOpen) and their goal is the 8 (SecretBall)
+    public const int SecretBase = 100, SecretBall = 8;
+    public static int Secret(int world) => SecretBase + world + 1;
+    public static bool IsSecret(int level) => level > SecretBase;
+
+    public static int WorldOf(int level) => IsSecret(level) ? level - SecretBase - 1 : (level - 1) / LevelsPerWorld;          // 0-based
+    public static int BallOf(int level) => IsSecret(level) ? SecretBall : (level - 1) % LevelsPerWorld + 1;       // 1..15
     public static int Level(int world, int ball) => world * LevelsPerWorld + ball;
     public static Theme ThemeOf(int world) => Themes[world % Themes.Length];
 }

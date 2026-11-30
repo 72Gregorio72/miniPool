@@ -24,6 +24,21 @@ public static class Rules
     // crown on a level: won in at most `par` shots (best = fewest shots of a winning run, 0 = never won; par 0 = not set)
     public static bool Crown(int best, int par) => par > 0 && best > 0 && best <= par;
 
+    /// <summary>Single-player difficulty (GameManager.Mode): easy = aim line of the ball hit too, unlocks only levels.</summary>
+    public enum Mode { Easy, Normal, Hard }
+
+    /// <summary>Coins for a won level: nothing in easy; otherwise a little, more the first time it's beaten in normal/hard,
+    /// for a new crown and for the first win in hard. A secret level (Worlds.IsSecret) pays ten times as much.</summary>
+    public static int Reward(Mode mode, bool firstBeaten, bool newCrown, bool firstHard, bool secret = false) =>
+        (mode == Mode.Easy ? 0 : 5 + (firstBeaten ? 20 : 0) + (newCrown ? 30 : 0) + (firstHard ? 15 : 0)) * (secret ? SecretPay : 1);
+    public const int SecretPay = 10;
+
+    /// <summary>A world's secret level opens when every one of its levels has the crown.</summary>
+    public static bool SecretOpen(int crowns, int levels) => levels > 0 && crowns >= levels;
+
+    /// <summary>Crowns owned: one per crowned level (secret ones too), never spent, never more than the levels.</summary>
+    public static int Crowns(IEnumerable<int> levels, System.Func<int, bool> crowned) => levels.Distinct().Count(crowned);
+
     /// <summary>Levels open one after the other: the first of `order` always, any other once the one before it is completed.</summary>
     public static bool Unlocked(System.Collections.Generic.IList<int> order, int level, System.Func<int, bool> completed)
     {

@@ -55,6 +55,13 @@ public class OrbitCamera : MonoBehaviour
                 yaw += d.x;
                 pitch = Mathf.Clamp(pitch - d.y, -89, 89);
             }
+            var pad = Gamepad.current;
+            if (pad != null) // right stick looks
+            {
+                var rs = pad.rightStick.ReadValue() * GameManager.Sensitivity;
+                yaw += rs.x * 120 * dt;
+                pitch = Mathf.Clamp(pitch - rs.y * 90 * dt, -89, 89);
+            }
             var rot = Quaternion.Euler(pitch, yaw, 0);
             var move = Vector3.zero;
             if (kb != null)
@@ -63,6 +70,12 @@ public class OrbitCamera : MonoBehaviour
                     (kb.dKey.isPressed ? 1 : 0) - (kb.aKey.isPressed ? 1 : 0), 0,
                     (kb.wKey.isPressed ? 1 : 0) - (kb.sKey.isPressed ? 1 : 0));
                 move.y += (kb.eKey.isPressed ? 1 : 0) - (kb.qKey.isPressed ? 1 : 0);
+            }
+            if (pad != null) // left stick flies, the cue up / down buttons (RB / LB) rise and sink
+            {
+                var ls = pad.leftStick.ReadValue();
+                move += rot * new Vector3(ls.x, 0, ls.y);
+                move.y += (Keys.Held(Keys.Act.CueUp) ? 1 : 0) - (Keys.Held(Keys.Act.CueDown) ? 1 : 0);
             }
             transform.SetPositionAndRotation(transform.position + move * (fine ? 20f : 6f) * dt, rot);
             Underwater();
@@ -84,8 +97,9 @@ public class OrbitCamera : MonoBehaviour
             if (scroll != 0) distance = Mathf.Clamp(distance * (scroll > 0 ? 0.9f : 1.1f), 1.2f, 40);
         }
         TouchInput();
+        PadInput(dt);
         float turn = (Keys.Held(Keys.Act.AimRight) ? 1 : 0) - (Keys.Held(Keys.Act.AimLeft) ? 1 : 0);
-        yaw += turn * (fine ? 2f : 30f) * dt + GameUI.TouchTurn * 3f * dt; // touch fine aim: 3 degrees a second
+        yaw += turn * (fine ? 2f : GamepadInput.Active ? 5f : 30f) * dt + GameUI.TouchTurn * 3f * dt; // touch fine aim: 3 degrees a second
         look += GameUI.TouchLook * 70f * dt; // touch view buttons: the camera turns, the aim stays
         if (Keys.Down(Keys.Act.TopView)) ToggleTop();
         if (Keys.Down(Keys.Act.LookBack)) LookBack();
@@ -154,6 +168,21 @@ public class OrbitCamera : MonoBehaviour
             float now = (a - b).magnitude, before = ((a - da) - (b - db)).magnitude;
             if (now > 1 && before > 1) distance = Mathf.Clamp(distance * before / now, 1.2f, 40);
         }
+    }
+
+    // gamepad: left stick aims (squared: fine near the center; not while LT moves the spin or the stick moves the placing
+    // cursor), right stick turns the view without the aim (like Ctrl + left) and tilts it, d-pad up / down zoom (if unbound)
+    void PadInput(float dt)
+    {
+        if (Gamepad.current is not { } g) return;
+        float k = GameManager.Sensitivity * dt;
+        var ls = g.leftStick.ReadValue();
+        var rs = g.rightStick.ReadValue();
+        if (!g.leftTrigger.isPressed && !GamepadInput.Cursoring) yaw += ls.x * Mathf.Abs(ls.x) * 90 * k;
+        look += rs.x * 120 * k;
+        pitch = Mathf.Clamp(pitch - rs.y * 60 * k, 2, 89);
+        int zoom = (g.dpad.down.isPressed && Keys.PadFree(1) ? 1 : 0) - (g.dpad.up.isPressed && Keys.PadFree(0) ? 1 : 0);
+        if (zoom != 0) distance = Mathf.Clamp(distance * Mathf.Pow(2, zoom * dt), 1.2f, 40);
     }
 
     void ToggleFree()

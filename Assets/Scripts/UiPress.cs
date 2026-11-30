@@ -4,7 +4,7 @@ using UnityEngine.UI;
 
 /// <summary>Button feel (GameUI.Btn, the menu prefab's buttons): it lifts a little under the mouse and sinks onto its thick
 /// edge (a Shadow, if it has one) when pressed, like a low poly tile. Unscaled time: it works in pause.</summary>
-public class UiPress : MonoBehaviour, IPointerEnterHandler, IPointerExitHandler, IPointerDownHandler, IPointerUpHandler
+public class UiPress : MonoBehaviour, IPointerEnterHandler, IPointerExitHandler, IPointerDownHandler, IPointerUpHandler, ISelectHandler, IDeselectHandler, ISubmitHandler
 {
     /// <summary>Edge thickness at rest, canvas units.</summary>
     public const float Edge = 7;
@@ -23,6 +23,10 @@ public class UiPress : MonoBehaviour, IPointerEnterHandler, IPointerExitHandler,
     public void OnPointerExit(PointerEventData e) { over = down = false; hover?.Invoke(false); }
     public void OnPointerDown(PointerEventData e) { down = true; press?.Invoke(); }
     public void OnPointerUp(PointerEventData e) => down = false;
+    // gamepad: the selected button looks hovered, A presses it (GameUI.UpdatePad selects)
+    public void OnSelect(BaseEventData e) { if (e is not PointerEventData) { over = true; hover?.Invoke(true); } }
+    public void OnDeselect(BaseEventData e) { if (e is not PointerEventData && over) { over = false; hover?.Invoke(false); } }
+    public void OnSubmit(BaseEventData e) { t = -1; press?.Invoke(); }
 
     void OnDisable()
     {

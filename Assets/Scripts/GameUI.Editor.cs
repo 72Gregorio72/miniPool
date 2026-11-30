@@ -141,6 +141,7 @@ public partial class GameUI
         var tr = Corner(full, new Vector2(1, 1));
         Btn(tr, "Indietro", Glass, White, new Vector2(-170, -80), new Vector2(220, 70), e.ShowList, corner);
         Btn(tr, "Aggiorna", Glass, White, new Vector2(-410, -80), new Vector2(220, 70), e.ShowCommunity, corner);
+        Btn(tr, "★ Sfida del giorno", Worlds.ThemeOf(0).accent, Ink, new Vector2(-700, -80), new Vector2(320, 70), e.PlayDaily, corner);
 
         var c = Corner(full, new Vector2(0.5f, 0.5f));
         var sorts = Community.Sorts;
@@ -166,6 +167,10 @@ public partial class GameUI
             CardBtn(card, "Salva copia", Glass, White, new Vector2(150, -58), new Vector2(210, 54), () => e.SaveCopy(l), 22);
             Label(card, $"▶ {l.plays} partite", 22, new Color(1, 1, 1, 0.7f), new Vector2(-250, -140), new Vector2(300, 44), TextAnchor.MiddleLeft, true);
             if (l.mine) ConfirmBtn(card, "Ritira", new Vector2(195, -140), new Vector2(120, 44), () => e.Unpublish(l, list));
+            else if (l.reported) Label(card, "Segnalato", 18, new Color(1, 1, 1, 0.5f), new Vector2(195, -140), new Vector2(120, 44), bold: true);
+            else ConfirmBtn(card, "Segnala", new Vector2(195, -140), new Vector2(120, 44), () => e.Report(l, list));
+            if (!string.IsNullOrEmpty(l.authorId)) // the author's profile (back here)
+                CardBtn(card, "Autore", Glass, White, new Vector2(65, -140), new Vector2(120, 44), () => OpenProfile(l.authorId, () => ShowCommunity(e, list)), 18);
         }
         Pager(c, new Vector2(600, -505), communityPage, pages, d => { communityPage += d; ShowCommunity(e, list); });
     }
@@ -227,9 +232,9 @@ public partial class GameUI
         for (int k = -5; k <= 5; k++) Diamond(bc, new Vector2(k * 180, 309));
         string help = TouchMode
             ? (e.swipe ? "Swipe sì: trascina per disegnare · Due dita insieme spostano · Pizzica e ruota per zoom e giro" : "Tocca per piazzare · Trascina per spostare · Due dita: pizzica e ruota · Gira a sinistra per inclinare")
-            : (e.swipe ? "Sinistro disegna · Shift+trascina rettangolo · Ctrl+clic cancella · F secchiello · P pipetta · Destro sposta la vista · Rotella zoom · Rotella premuta o Alt+sinistro gira · " +
-                         "R/Q ruota · X specchia il pezzo · G griglia · PagSu/PagGiù piano · T dall'alto · Home inquadra · Ctrl+Z/Y"
-                       : "Clic piazza · Trascina sposta la vista · Shift+trascina rettangolo · Ctrl+clic cancella · F secchiello · P pipetta · Rotella zoom · R/Q ruota · PagSu/PagGiù piano · Ctrl+Z/Y");
+            : (e.swipe ? "Sinistro disegna · Shift+trascina rettangolo · Ctrl+clic cancella · Destro guarda (+WASD/QE vola) · Rotella premuta sposta · Alt+sinistro gira · Alt+destro o rotella zoom · " +
+                         "F secchiello · P pipetta · R/Q ruota · X specchia · G griglia · PagSu/PagGiù piano · T dall'alto · Home inquadra · Ctrl+Z/Y"
+                       : "Clic piazza · Trascina sposta la vista · Shift+trascina rettangolo · Ctrl+clic cancella · Destro guarda · Rotella premuta sposta · Alt+sinistro gira · Rotella zoom · R/Q ruota · PagSu/PagGiù piano · Ctrl+Z/Y");
         Fit(Label(bc, help, 19, new Color(1, 1, 1, 0.75f), new Vector2(0, 338), new Vector2(1880, 30), shadow: true), 12);
 
         // above the panel on the left: Swipe (Geometry Dash: on = dragging paints, off = dragging moves the view),
@@ -260,14 +265,11 @@ public partial class GameUI
             IconBtn(cl, "plus", new Vector2(156, 752), () => e.Zoom(1));
         }
 
-        var tabs = new[] { ("Costruisci", LevelEditor.Tab.Build), ("Modifica", LevelEditor.Tab.Edit), ("Elimina", LevelEditor.Tab.Delete) };
+        var tabs = new[] { ("Costruisci", "build", LevelEditor.Tab.Build), ("Modifica", "edit", LevelEditor.Tab.Edit), ("Elimina", "erase", LevelEditor.Tab.Delete) };
         for (int i = 0; i < tabs.Length; i++)
         {
-            var (s, t) = tabs[i];
-            bool on = e.tab == t;
-            var tab = Btn(bc, s, on ? accent : Glass, on ? Ink : White, new Vector2(-835, 240 - i * 90), new Vector2(200, 76), () => e.SelectTab(t), corner);
-            tab.GetComponentInChildren<Text>().fontSize = 26;
-            if (!TouchMode) Label(tab.transform, (i + 1).ToString(), 16, on ? Ink : new Color(1, 1, 1, 0.5f), new Vector2(84, 24), new Vector2(24, 24), bold: true); // its key
+            var (s, icon, t) = tabs[i];
+            IconTextBtn(bc, icon, s, e.tab == t, new Vector2(-835, 240 - i * 90), new Vector2(200, 76), () => e.SelectTab(t), accent);
         }
 
         if (e.tab == LevelEditor.Tab.Build) BuildPalette(bc, e, accent);
@@ -309,21 +311,72 @@ public partial class GameUI
         img.raycastTarget = false;
     }
 
-    // "Stecca 90°  [----o----]": where the cue aims when the level starts, shown live on the table (CueController.AimPreview)
+    // "Stecca 90°  [----o----]": where the cue aims when the level starts, shown live on the table (CueController.AimPreview).
+    // A groove with a notch every 90°, filled in the world's color up to the knob; the knob is a cue ball with an arrow
+    // pointing where the cue aims (0 = far side, up on screen)
     void AimSlider(Transform parent, LevelEditor e, Vector2 pos, Color accent)
     {
+        const float W = 190;
         var label = Label(parent, $"Stecca {e.d.cueAngle}°", 24, new Color(1, 1, 1, 0.75f), pos + new Vector2(-150, 0), new Vector2(140, 56), TextAnchor.MiddleLeft, true);
-        var track = Box(parent, Glass, pos + new Vector2(90, 0), new Vector2(190, 14));
-        track.GetComponent<Image>().raycastTarget = true; // a click on the track jumps there
-        var handle = Box(Rect(track, Vector2.zero, Vector2.zero), accent, Vector2.zero, new Vector2(32, 32), circle);
-        var s = track.gameObject.AddComponent<Slider>();
-        s.handleRect = handle;
-        s.targetGraphic = handle.GetComponent<Image>();
+        var groove = Box(parent, new Color(0, 0, 0, 0.45f), pos + new Vector2(90, 0), new Vector2(W + 16, 22), round);
+        var gi = groove.GetComponent<Image>();
+        gi.pixelsPerUnitMultiplier = 2.4f; // rounded ends, not a blob
+        gi.raycastTarget = true; // a click on the groove jumps there
+        for (int k = 1; k < 4; k++) Box(groove, new Color(1, 1, 1, 0.25f), new Vector2((k / 4f - 0.5f) * W, 0), new Vector2(3, 12), null);
+        var fillArea = Rect(groove, Vector2.zero, Vector2.zero);
+        fillArea.anchorMin = Vector2.zero;
+        fillArea.anchorMax = Vector2.one;
+        fillArea.offsetMin = new Vector2(4, 4); // inside the groove
+        fillArea.offsetMax = new Vector2(-4, -4);
+        var fill = Box(fillArea, accent, Vector2.zero, Vector2.zero, round);
+        fill.GetComponent<Image>().pixelsPerUnitMultiplier = 2.8f;
+        var area = Rect(groove, Vector2.zero, Vector2.zero);
+        area.anchorMin = Vector2.zero;
+        area.anchorMax = Vector2.one;
+        area.offsetMin = new Vector2(8, 0);
+        area.offsetMax = new Vector2(-8, 0);
+        var knob = Box(area, Cream, Vector2.zero, new Vector2(40, 40), circle);
+        var edge = knob.gameObject.AddComponent<Shadow>();
+        edge.useGraphicAlpha = false;
+        edge.effectColor = Color.Lerp(Cream, Color.black, 0.45f);
+        edge.effectDistance = new Vector2(0, -UiPress.Edge);
+        var arrow = Box(knob, Ink, Vector2.zero, new Vector2(26, 26), Icon("aimR"));
+        arrow.GetComponent<Image>().type = Image.Type.Simple;
+        var s = groove.gameObject.AddComponent<Slider>();
+        s.fillRect = fill;
+        s.handleRect = knob;
+        s.targetGraphic = knob.GetComponent<Image>();
         s.wholeNumbers = true;
         s.minValue = 0;
         s.maxValue = 359;
+        void Show(float v)
+        {
+            label.text = Lang.T($"Stecca {v:0}°");
+            arrow.localRotation = Quaternion.Euler(0, 0, 90 - v); // aimR points right (90°); clockwise from the far side
+        }
         s.SetValueWithoutNotify(e.d.cueAngle);
-        s.onValueChanged.AddListener(v => { label.text = Lang.T($"Stecca {v:0}°"); e.SetCueAngle((int)v); });
+        Show(e.d.cueAngle);
+        s.onValueChanged.AddListener(v => { Show(v); e.SetCueAngle((int)v); });
+    }
+
+    // a button with a drawn icon on the left and its name: the tabs and the big tools
+    Button IconTextBtn(Transform parent, string icon, string s, bool on, Vector2 pos, Vector2 size, Action click, Color accent)
+    {
+        var b = Btn(parent, "", on ? accent : Glass, on ? Ink : White, pos, size, click, corner);
+        float ic = Mathf.Min(44, size.y - 24);
+        Box(b.transform, on ? Ink : White, new Vector2(-size.x / 2 + 16 + ic / 2, 0), Vector2.one * ic, Icon(icon)).GetComponent<Image>().type = Image.Type.Simple;
+        Fit(Label(b.transform, s, 24, on ? Ink : White, new Vector2(ic / 2 + 8, 0), new Vector2(size.x - ic - 36, size.y), bold: true), 14);
+        return b;
+    }
+
+    // a square tool: drawn icon above its name, lit when on (the Modifica tab's row: everything the keys do, for fingers too)
+    void ToolTile(Transform parent, string icon, string s, bool on, Vector2 pos, Action click, Color accent, bool can = true)
+    {
+        var b = Btn(parent, "", on ? accent : Tile, Ink, pos, new Vector2(130, 100), click, corner);
+        b.interactable = can;
+        var tint = on ? Ink : can ? White : new Color(1, 1, 1, 0.35f);
+        Box(b.transform, tint, new Vector2(0, 14), Vector2.one * 48, Icon(icon)).GetComponent<Image>().type = Image.Type.Simple;
+        Fit(Label(b.transform, s, 17, tint, new Vector2(0, -34), new Vector2(124, 24), bold: true), 11);
     }
 
     void BuildPalette(Transform bc, LevelEditor e, Color accent)
@@ -354,38 +407,43 @@ public partial class GameUI
 
     void EditTools(Transform bc, LevelEditor e, Color accent)
     {
-        void Tool(string s, char c, float x)
-        {
-            bool on = e.brush == c;
-            var b = Btn(bc, s, on ? accent : Glass, on ? Ink : White, new Vector2(x, 225), new Vector2(260, 76), () => e.SetBrush(c), corner);
-            b.GetComponentInChildren<Text>().fontSize = 26;
-        }
-        Tool("Sposta", LevelDraft.MoveTool, -590);
-        Tool("Copia / Incolla", LevelDraft.CopyTool, -320);
+        IconTextBtn(bc, "edit", "Sposta", e.brush == LevelDraft.MoveTool, new Vector2(-590, 225), new Vector2(260, 76), () => e.SetBrush(LevelDraft.MoveTool), accent);
+        IconTextBtn(bc, "rect", "Copia / Incolla", e.brush == LevelDraft.CopyTool, new Vector2(-320, 225), new Vector2(260, 76), () => e.SetBrush(LevelDraft.CopyTool), accent);
         if (e.d.clip != null) SmallBtn(bc, "Svuota (Esc)", new Vector2(-80, 225), new Vector2(200, 76), e.CancelClip);
         var clip = e.d.clip;
         string status = clip == null ? "Niente in mano"
             : clip.fine ? "In mano: una palla"
             : $"{(e.d.Moving ? "In mano" : "Appunti")}: {clip.max.x - clip.min.x + 1}×{clip.max.y - clip.min.y + 1} tile";
         Label(bc, status, 24, White, new Vector2(110, 225), new Vector2(440, 40), TextAnchor.MiddleLeft, true);
-        Label(bc, e.brush == LevelDraft.CopyTool
-                ? "Copia: trascina per copiare un'area (tile, piani, palle), poi clic per incollarla, anche più volte o in un altro livello. Shift + trascina = nuova copia."
-                : "Sposta: clic su un ostacolo o una palla per prenderlo (trascina = tutti gli ostacoli di un'area), poi clic dove lasciarlo. Panno, sponde e buche restano.",
-            22, new Color(1, 1, 1, 0.75f), new Vector2(-720, 120), new Vector2(1260, 90), TextAnchor.MiddleLeft)
+        string help = e.picking ? "Pipetta: tocca un oggetto sul tavolo per prenderne pennello, angolo e piano."
+            : e.brush == LevelDraft.CopyTool ? "Copia: trascina per copiare un'area (tile, piani, palle), poi clic per incollarla, anche più volte o in un altro livello."
+            : "Sposta: clic su un ostacolo o una palla per prenderlo (trascina = un'area), poi clic dove lasciarlo. Panno, sponde e buche restano.";
+        Label(bc, help, 21, new Color(1, 1, 1, 0.75f), new Vector2(-720, 150), new Vector2(1260, 56), TextAnchor.MiddleLeft)
             .horizontalOverflow = HorizontalWrapMode.Wrap; // stays inside the panel
-        SmallBtn(bc, "↺ 90°", new Vector2(-610, 45), new Vector2(160, 64), () => e.Rotate(-90));
-        SmallBtn(bc, "↻ 90°", new Vector2(-440, 45), new Vector2(160, 64), () => e.Rotate(90));
-        SmallBtn(bc, "⇆ Specchia", new Vector2(-250, 45), new Vector2(190, 64), e.Mirror).interactable = e.TurningClip;
-        Label(bc, e.TurningClip ? "Ruota (R / Q) o specchia (X) il pezzo in mano" : "Ruota il pennello (spinte, rampe, portali, nastri, ventilatori…)", 22, new Color(1, 1, 1, 0.75f), new Vector2(-135, 45), new Vector2(700, 40), TextAnchor.MiddleLeft);
+        int i = 0;
+        Vector2 Next() => new Vector2(-655 + i++ * 140, 62);
+        bool turnable = e.TurningClip || LevelBuilder.IsOriented(e.buildBrush);
+        int step = e.TurningClip ? 90 : LevelDraft.RotateStep;
+        ToolTile(bc, "rotL", "Ruota ←", false, Next(), () => e.Rotate(-step), accent, turnable);
+        ToolTile(bc, "rotR", "Ruota →", false, Next(), () => e.Rotate(step), accent, turnable);
+        ToolTile(bc, "mirror", "Specchia", false, Next(), e.Mirror, accent, e.TurningClip);
+        ToolTile(bc, "grid", "Griglia", e.showGrid, Next(), e.ToggleGrid, accent);
+        ToolTile(bc, "pick", "Pipetta", e.picking, Next(), e.TogglePick, accent);
+        ToolTile(bc, "fill", "Secchiello", e.fill, Next(), e.ToggleFill, accent);
+        ToolTile(bc, "rect", "Rettangolo", e.rect, Next(), e.ToggleRect, accent);
+        ToolTile(bc, "top", "Dall'alto", false, Next(), e.TopView, accent);
+        ToolTile(bc, "frame", "Inquadra", false, Next(), e.Frame, accent);
     }
 
     void DeleteTools(Transform bc, LevelEditor e, Color accent)
     {
-        var b = Btn(bc, "Gomma", e.brush == ' ' ? accent : Glass, e.brush == ' ' ? Ink : White, new Vector2(-590, 225), new Vector2(260, 76), () => e.SetBrush(' '), corner);
-        b.GetComponentInChildren<Text>().fontSize = 26;
-        SmallBtn(bc, "Svuota livello", new Vector2(-320, 225), new Vector2(260, 76), e.Clear);
-        Label(bc, "Clic o trascina per cancellare tile, moduli e palle (Shift + trascina = rettangolo, F = tutta l'area unita). Ctrl + clic cancella con qualunque pennello.\n" +
-            "Con «Sovrapposizione: sì» la gomma toglie solo il modulo in cima alla pila.", 22, new Color(1, 1, 1, 0.75f), new Vector2(-720, 110), new Vector2(1260, 90), TextAnchor.MiddleLeft)
+        IconTextBtn(bc, "erase", "Gomma", e.brush == ' ', new Vector2(-590, 225), new Vector2(260, 76), () => e.SetBrush(' '), accent);
+        IconTextBtn(bc, "ballX", "Gomma palle", e.brush == LevelDraft.BallEraser, new Vector2(-320, 225), new Vector2(260, 76), () => e.SetBrush(LevelDraft.BallEraser), accent);
+        SmallBtn(bc, "Svuota livello", new Vector2(-50, 225), new Vector2(260, 76), e.Clear);
+        Label(bc, e.brush == LevelDraft.BallEraser
+                ? "Gomma palle: clic o trascina per togliere solo le palle; tavolo e moduli restano (Shift + trascina o Rettangolo = un'area)."
+                : "Clic o trascina per cancellare tile, moduli e palle (Shift + trascina = rettangolo, Secchiello = tutta l'area unita). Ctrl + clic cancella con qualunque pennello.\n" +
+                  "Con «Sovrapposizione: sì» la gomma toglie solo il modulo in cima alla pila.", 22, new Color(1, 1, 1, 0.75f), new Vector2(-720, 110), new Vector2(1260, 90), TextAnchor.MiddleLeft)
             .horizontalOverflow = HorizontalWrapMode.Wrap;
     }
 

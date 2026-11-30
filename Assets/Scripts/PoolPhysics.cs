@@ -166,6 +166,7 @@ public static class PoolPhysics
         }
         if (!lv.balls.Exists(b => b.gameObject.activeSelf && b.IsMoving)) lv.main.wormsUsed.Clear(); // the shot is over: every worm again
         ShowMoving(lv, time);
+        Sfx.Loops(lv); // belts, ice, sand, platforms: continuous sounds (Simulate is never the guide's prediction)
     }
 
     public const float TimedPeriod = 2f, PlatformSpeed = 1.5f, SawSpeed = 1.5f; // timed walls: seconds up, then as long down; platforms, saws: tiles/s
@@ -231,7 +232,7 @@ public static class PoolPhysics
         {
             if (!ts || !ts.tips) continue;
             bool up = TimedUp(lv.main.time, ts.period, ts.inverted);
-            if (up != ts.shownUp) { ts.shownUp = up; Sfx.Play(Sfx.Kind.Gate, 0.25f); }
+            if (up != ts.shownUp) { ts.shownUp = up; Sfx.Play(Sfx.Kind.SpikesTimed, 0.4f); }
             var s = ts.tips.localScale;
             ts.tips.localScale = new Vector3(s.x, Mathf.MoveTowards(s.y, up ? 1 : LevelBuilder.SpikesDown, 8 * dt), s.z);
         }
@@ -273,11 +274,11 @@ public static class PoolPhysics
                 if (b.loaded > 0) continue;
                 b.loaded = 0;
                 if (!predict && b.worm) Juice.Dust(b.muzzle - Vector3.up * R, LevelBuilder.WormSandColor);
+                if (!predict) Sfx.Play(b.worm ? Sfx.Kind.WormOut : Sfx.Kind.PenguinPut, 0.6f);
                 b.penguin = b.worm = false;
                 b.transform.position = b.muzzle;
                 b.v = b.w = Vector3.zero;
                 b.cell = null;
-                if (!predict) Sfx.Play(Sfx.Kind.Land, 0.4f);
                 continue;
             }
             if (b.loaded > 0) // inside a cannon's barrel: still and hidden, then out of the muzzle
@@ -507,7 +508,7 @@ public static class PoolPhysics
         foreach (var saw in lv.platforms)
             if (saw.saw && SawHits(saw, p))
             {
-                Kill(lv, b, ref p, LevelBuilder.Level.CellOf(saw.center), predict);
+                Kill(lv, b, ref p, LevelBuilder.Level.CellOf(saw.center), predict, false, Sfx.Kind.Saw);
                 return;
             }
         var felt = lv.ModulesAt(p); // a module on a bridge's deck or up a pile: nothing for a ball below it; on a platform: its riders
@@ -562,6 +563,7 @@ public static class PoolPhysics
         }
 
         bool entered = b.cell.HasValue && b.cell.Value != c;
+        if (entered && !predict) Sfx.Entered(lv, b, p, b.cell.Value, felt);
         b.cell = c;
         var h = new Vector3(b.v.x, 0, b.v.z);
         var boost = Vector3.zero;
@@ -699,7 +701,7 @@ public static class PoolPhysics
         b.onCueHit?.Invoke(null); // the cue ball hitting a penguin = hitting a grey ball: not a foul
         if (!predict)
         {
-            Sfx.Play(Sfx.Kind.Bumper, 0.5f);
+            Sfx.Play(Sfx.Kind.PenguinTake, 0.8f);
             var pm = lv.ModuleAt<PenguinModule>(c); // also up a pile
             if (pm) pm.Carry(b);
         }
@@ -778,7 +780,7 @@ public static class PoolPhysics
         b.onCueHit?.Invoke(null); // the cue ball taken by a worm = hitting a grey ball: not a foul (as the penguin)
         if (!predict)
         {
-            Sfx.Play(Sfx.Kind.Manhole, 0.7f);
+            Sfx.Play(Sfx.Kind.WormIn, 0.8f);
             Juice.Dust(home, LevelBuilder.WormSandColor);
             var wm = lv.ModuleAt<WormModule>(c);
             if (wm) wm.Carry(b, main);
@@ -816,25 +818,25 @@ public static class PoolPhysics
         if (b.airborne) b.v.y = b.v.y * k + G * WaterLift * f * dt;
         if (!was && !predict && b.v.magnitude > 0.5f)
         {
-            Sfx.Play(Sfx.Kind.Land, b.v.magnitude / 8);
+            Sfx.Play(Sfx.Kind.Splash, 0.3f + b.v.magnitude / 8);
             Juice.Splash(new Vector3(p.x, liq.top, p.z), Color.white, new Color(0.55f, 0.9f, 0.95f), b.v.magnitude / 4);
         }
     }
 
     // dies (spikes, saw, lava): drops below the counting line, scored as off the table
-    static void Kill(LevelBuilder.Level lv, Ball b, ref Vector3 p, Vector2Int punch, bool predict, bool vapor = false)
+    static void Kill(LevelBuilder.Level lv, Ball b, ref Vector3 p, Vector2Int punch, bool predict, bool vapor = false, Sfx.Kind sound = Sfx.Kind.Spikes)
     {
         b.falling = true;
         b.wet = false;
         if (!predict && vapor)
         {
-            Sfx.Play(Sfx.Kind.Spikes, 0.7f); // shortcut: the spikes' sound, generate a "Lava" sizzle with make_sfx.mjs if it sounds off
+            Sfx.Play(Sfx.Kind.Lava, 0.9f);
             Juice.Puff(p, Vector3.up);
             Juice.Splash(p, new Color(1f, 0.9f, 0.5f), new Color(1f, 0.45f, 0.08f), b.v.magnitude / 4);
         }
         else if (!predict)
         {
-            Sfx.Play(Sfx.Kind.Spikes, 1);
+            Sfx.Play(sound, 1);
             Juice.Shatter(p, b.v, p.y - R, b.number);
             Juice.Punch(lv, punch, new Vector3(1.1f, 1.3f, 1.1f));
         }

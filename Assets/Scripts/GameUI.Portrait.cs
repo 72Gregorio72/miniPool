@@ -46,6 +46,14 @@ public partial class GameUI
         return new Vector3(9 + (2 - row) * 2.6f - 0.6f, slot.y, 5 + (1 - col) * 2.4f); // screen right = world -z
     }
 
+    // the secret level's ball (GameUI.Secret): after ball 15 on the way of the S; upright, centered under the last row
+    Vector3 SecretPos()
+    {
+        var last = SlotPos(Worlds.LevelsPerWorld);
+        if (Portrait) return new Vector3(last.x - 1.9f, last.y, 5);
+        return last + (last - SlotPos(Worlds.LevelsPerWorld - 1)) * 0.65f;
+    }
+
     readonly Dictionary<RectTransform, (Vector2 pos, Vector2 size, Vector3 scale)> landscapeLayout = new();
     readonly Dictionary<Text, int> landscapeFonts = new();
     float laidFor = -1; // aspect the upright layout was made for (0 = landscape layout)

@@ -1,0 +1,12 @@
+##################O#
+#IIIIIII#.....Q....#
+#IIIIIII#..........#
+#III8III#..Q....Q..#
+#IIIIIII#..........#
+#IIIIIII#....Y.....#
+#IIIIIII#..........#
+#T..0..I#MMMMMMMMMM#
+####################
+---
+tiri 2
+stecca 0

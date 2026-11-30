@@ -24,46 +24,115 @@ public static class BallArt
 
     static readonly Dictionary<int, Material> cache = new();
 
-    // cue-ball skins: body color + equator band (band = body for a plain ball)
-    public struct Skin
+    /// <summary>How a skin is unlocked. Level-based ones count only levels beaten in normal or hard mode (easy unlocks only levels).</summary>
+    public enum Req
     {
-        public string name;
-        public Color body, band;
-        public int world;    // 0 = free; N = unlocked by beating every level of world N (1-based)
-        public bool crowns;  // ...each one with the crown (Rules.Crown)
+        Free,
+        World,       // every level of world n (1-based)
+        WorldCrowns, // ...each one with the crown
+        HardWorld,   // every level of world n in hard mode
+        Coins,       // bought for n coins (GameManager.Coins)
+        Levels,      // n levels beaten (mission)
+        HardLevels,  // n levels beaten in hard mode (mission)
+        Crowns,      // n crowns (mission)
+        Secret,      // the secret level of world n (1-based, Worlds.Secret) beaten in normal or hard
     }
 
-    public static bool Unlocked(int s) => Open(Skins[s].world, Skins[s].crowns);
-
-    public static string Requirement(int s) => Requirement(Skins[s].world, Skins[s].crowns);
-
-    static bool Open(int world, bool crowns) => world == 0 || GameManager.WorldDone(world - 1, crowns);
-
-    static string Requirement(int world, bool crowns) => crowns ? $"Corona in tutti i livelli del Mondo {world}" : $"Finisci il Mondo {world}";
-
-    // cue skins: colors of the Cue model's parts (Blender materials CueWood, CueButt, CueWrap, CueTip), unlocked like the balls;
-    // they hang on the room's rack (LevelBuilder.Room), one slot each
-    public struct CueSkin
+    /// <summary>A ball or cue skin: name + how it unlocks. Append new ones at the end: the chosen skin is saved by index.</summary>
+    public class Unlockable
     {
         public string name;
+        public Req req;
+        public int n;
+
+        public string Key => $"MiniPool.bought.{GetType().Name}.{name}"; // bought (CloudSync syncs it)
+
+        public bool Open => req switch
+        {
+            Req.Free => true,
+            Req.World => GameManager.WorldDone(n - 1, GameManager.Beaten),
+            Req.WorldCrowns => GameManager.WorldDone(n - 1, GameManager.Crown),
+            Req.HardWorld => GameManager.WorldDone(n - 1, GameManager.HardDone),
+            Req.Coins => PlayerPrefs.GetInt(Key, 0) == 1,
+            Req.Levels => GameManager.Count(GameManager.Beaten) >= n,
+            Req.HardLevels => GameManager.Count(GameManager.HardDone) >= n,
+            Req.Crowns => GameManager.Count(GameManager.Crown) >= n,
+            Req.Secret => GameManager.Beaten(Worlds.Secret(n - 1)),
+            _ => false,
+        };
+
+        /// <summary>Locked and for sale: a click buys it (Buy).</summary>
+        public bool ForSale => req == Req.Coins && !Open;
+
+        public string Requirement => req switch
+        {
+            Req.World => $"Finisci il Mondo {n} (normale o difficile)",
+            Req.WorldCrowns => $"Corona in tutti i livelli del Mondo {n}",
+            Req.HardWorld => $"Finisci il Mondo {n} in difficile",
+            Req.Coins => $"{n} monete (ne hai {GameManager.Coins})",
+            Req.Levels => $"Finisci {n} livelli in normale o difficile ({GameManager.Count(GameManager.Beaten)}/{n})",
+            Req.HardLevels => $"Finisci {n} livelli in difficile ({GameManager.Count(GameManager.HardDone)}/{n})",
+            Req.Crowns => $"Conquista {n} corone ({GameManager.Count(GameManager.Crown)}/{n})",
+            Req.Secret => $"Finisci il livello segreto del Mondo {n}",
+            _ => "",
+        };
+
+        /// <summary>Spends the coins and unlocks it; false = not for sale or not enough coins.</summary>
+        public bool Buy()
+        {
+            if (!ForSale || GameManager.Coins < n) return false;
+            GameManager.Coins -= n;
+            PlayerPrefs.SetInt(Key, 1);
+            PlayerPrefs.Save();
+            return true;
+        }
+    }
+
+    // cue-ball skins: body color + equator band (band = body for a plain ball)
+    public class Skin : Unlockable
+    {
+        public Color body, band;
+        public Color? spots; // secret skins: a ring of dots on the body (Texture)
+    }
+
+    public static bool Unlocked(int s) => Skins[s].Open;
+
+    public static string Requirement(int s) => Skins[s].Requirement;
+
+    // cue skins: colors of the Cue model's parts (Blender materials CueWood, CueButt, CueWrap, CueTip), unlocked like the balls;
+    // they hang on the room's rack (LevelBuilder.Room), one slot each.
+    // Stats (1 = the starting cue; CueController.Fire): power = shot speed, spin = how far the tip offset reaches,
+    // control = mouse travel for the same power / tip (more = finer). Power and spin never go below 1: every level stays
+    // doable with any cue; the trade-off is control.
+    public class CueSkin : Unlockable
+    {
         public Color wood, butt, wrap, tip;
-        public int world;
-        public bool crowns;
+        public float power = 1, spin = 1, control = 1;
     }
 
     public static readonly CueSkin[] Cues =
     {
         new() { name = "Acero", wood = new(0.85f, 0.7f, 0.45f), butt = new(0.08f, 0.05f, 0.04f), wrap = new(0.15f, 0.15f, 0.17f), tip = new(0.15f, 0.3f, 0.7f) },
-        new() { name = "Ciliegio", wood = new(0.62f, 0.25f, 0.15f), butt = new(0.95f, 0.9f, 0.8f), wrap = new(0.55f, 0.08f, 0.1f), tip = new(0.15f, 0.3f, 0.7f) },
-        new() { name = "Ebano", wood = new(0.12f, 0.1f, 0.1f), butt = new(0.85f, 0.65f, 0.25f), wrap = new(0.08f, 0.08f, 0.08f), tip = new(0.85f, 0.65f, 0.25f), world = 1 },
-        new() { name = "Smeraldo", wood = new(0.1f, 0.58f, 0.38f), butt = new(0.05f, 0.2f, 0.14f), wrap = new(1f, 0.78f, 0.3f), tip = new(1f, 0.78f, 0.3f), world = 1, crowns = true },
-        new() { name = "Laguna", wood = new(0.2f, 0.75f, 0.78f), butt = new(1f, 0.62f, 0.25f), wrap = new(0.96f, 0.84f, 0.62f), tip = new(1f, 0.62f, 0.25f), world = 2 },
-        new() { name = "Reale", wood = new(0.42f, 0.1f, 0.68f), butt = new(1f, 0.8f, 0.2f), wrap = new(0.25f, 0.05f, 0.4f), tip = new(1f, 0.8f, 0.2f), world = 2, crowns = true },
+        new() { name = "Ciliegio", wood = new(0.62f, 0.25f, 0.15f), butt = new(0.95f, 0.9f, 0.8f), wrap = new(0.55f, 0.08f, 0.1f), tip = new(0.15f, 0.3f, 0.7f), power = 1.05f, control = 0.95f },
+        new() { name = "Ebano", wood = new(0.12f, 0.1f, 0.1f), butt = new(0.85f, 0.65f, 0.25f), wrap = new(0.08f, 0.08f, 0.08f), tip = new(0.85f, 0.65f, 0.25f), req = Req.World, n = 1, power = 1.1f, spin = 1.05f, control = 0.9f },
+        new() { name = "Smeraldo", wood = new(0.1f, 0.58f, 0.38f), butt = new(0.05f, 0.2f, 0.14f), wrap = new(1f, 0.78f, 0.3f), tip = new(1f, 0.78f, 0.3f), req = Req.WorldCrowns, n = 1, spin = 1.2f },
+        new() { name = "Laguna", wood = new(0.2f, 0.75f, 0.78f), butt = new(1f, 0.62f, 0.25f), wrap = new(0.96f, 0.84f, 0.62f), tip = new(1f, 0.62f, 0.25f), req = Req.World, n = 2, power = 1.05f, spin = 1.1f, control = 1.1f },
+        new() { name = "Reale", wood = new(0.42f, 0.1f, 0.68f), butt = new(1f, 0.8f, 0.2f), wrap = new(0.25f, 0.05f, 0.4f), tip = new(1f, 0.8f, 0.2f), req = Req.WorldCrowns, n = 2, power = 1.15f, spin = 1.15f },
+        new() { name = "Quercia", wood = new(0.7f, 0.5f, 0.28f), butt = new(0.3f, 0.18f, 0.08f), wrap = new(0.2f, 0.35f, 0.15f), tip = new(0.15f, 0.3f, 0.7f), req = Req.Coins, n = 200, control = 1.25f },
+        new() { name = "Rubino", wood = new(0.75f, 0.08f, 0.15f), butt = new(0.1f, 0.05f, 0.05f), wrap = new(0.95f, 0.9f, 0.85f), tip = new(0.95f, 0.9f, 0.85f), req = Req.Coins, n = 400, power = 1.15f, control = 0.85f },
+        new() { name = "Tramonto", wood = new(1f, 0.55f, 0.3f), butt = new(0.55f, 0.15f, 0.5f), wrap = new(1f, 0.85f, 0.4f), tip = new(0.55f, 0.15f, 0.5f), req = Req.World, n = 3, power = 1.1f, spin = 1.1f },
+        new() { name = "Tuono", wood = new(0.25f, 0.28f, 0.38f), butt = new(1f, 0.9f, 0.2f), wrap = new(0.1f, 0.1f, 0.15f), tip = new(1f, 0.9f, 0.2f), req = Req.HardLevels, n = 10, power = 1.2f, control = 0.85f },
+        new() { name = "Spirale", wood = new(0.95f, 0.95f, 0.95f), butt = new(0.9f, 0.2f, 0.5f), wrap = new(0.2f, 0.7f, 0.9f), tip = new(0.9f, 0.2f, 0.5f), req = Req.Crowns, n = 15, spin = 1.25f, control = 0.95f },
+        new() { name = "Leggenda", wood = new(0.08f, 0.08f, 0.1f), butt = new(1f, 0.8f, 0.2f), wrap = new(1f, 0.8f, 0.2f), tip = new(0.9f, 0.1f, 0.1f), req = Req.HardWorld, n = 3, power = 1.2f, spin = 1.2f, control = 1.1f },
+        // secret levels (Worlds.Secret): one cue per world, the best all-round ones
+        new() { name = "Lord", wood = new(0.3f, 0.1f, 0.06f), butt = new(0.05f, 0.25f, 0.15f), wrap = new(1f, 0.8f, 0.25f), tip = new(1f, 0.8f, 0.25f), req = Req.Secret, n = 1, power = 1.15f, spin = 1.15f, control = 1.15f },
+        new() { name = "Gondola", wood = new(0.06f, 0.06f, 0.08f), butt = new(0.85f, 0.15f, 0.15f), wrap = new(0.95f, 0.95f, 0.95f), tip = new(0.2f, 0.75f, 0.78f), req = Req.Secret, n = 2, power = 1.15f, spin = 1.25f, control = 1.15f },
+        new() { name = "Neon", wood = new(0.95f, 0.2f, 0.65f), butt = new(0.1f, 0.05f, 0.2f), wrap = new(0.2f, 0.95f, 1f), tip = new(1f, 0.85f, 0.2f), req = Req.Secret, n = 3, power = 1.25f, spin = 1.2f, control = 1.15f },
     };
 
-    public static bool CueUnlocked(int s) => Open(Cues[s].world, Cues[s].crowns);
+    public static bool CueUnlocked(int s) => Cues[s].Open;
 
-    public static string CueRequirement(int s) => Requirement(Cues[s].world, Cues[s].crowns);
+    public static string CueRequirement(int s) => Cues[s].Requirement;
 
     public static int SelectedCue
     {
@@ -95,8 +164,29 @@ public static class BallArt
         new() { name = "Oro", body = new(1f, 0.8f, 0.25f), band = new(1f, 0.8f, 0.25f) },
         new() { name = "Lava", body = new(0.16f, 0.13f, 0.13f), band = new(1f, 0.42f, 0.05f) },
         new() { name = "Notte", body = new(0.12f, 0.12f, 0.22f), band = new(0.62f, 0.42f, 1f) },
-        new() { name = "Smeraldo", body = new(0.1f, 0.58f, 0.38f), band = new(1f, 0.78f, 0.3f), world = 1 },
-        new() { name = "Reale", body = new(0.42f, 0.1f, 0.68f), band = new(1f, 0.8f, 0.2f), world = 1, crowns = true },
+        new() { name = "Smeraldo", body = new(0.1f, 0.58f, 0.38f), band = new(1f, 0.78f, 0.3f), req = Req.World, n = 1 },
+        new() { name = "Reale", body = new(0.42f, 0.1f, 0.68f), band = new(1f, 0.8f, 0.2f), req = Req.WorldCrowns, n = 1 },
+        // shop
+        new() { name = "Ghiaccio", body = new(0.85f, 0.95f, 1f), band = new(0.55f, 0.8f, 1f), req = Req.Coins, n = 150 },
+        new() { name = "Pesca", body = new(1f, 0.78f, 0.62f), band = new(1f, 0.5f, 0.4f), req = Req.Coins, n = 150 },
+        new() { name = "Lime", body = new(0.78f, 1f, 0.35f), band = new(0.2f, 0.6f, 0.1f), req = Req.Coins, n = 200 },
+        new() { name = "Corallo", body = new(1f, 0.5f, 0.45f), band = new(0.1f, 0.6f, 0.65f), req = Req.Coins, n = 300 },
+        new() { name = "Fenicottero", body = new(1f, 0.65f, 0.8f), band = new(1f, 0.3f, 0.55f), req = Req.Coins, n = 400 },
+        new() { name = "Bronzo", body = new(0.8f, 0.5f, 0.25f), band = new(0.8f, 0.5f, 0.25f), req = Req.Coins, n = 600 },
+        // worlds
+        new() { name = "Laguna", body = new(0.2f, 0.75f, 0.78f), band = new(1f, 0.62f, 0.25f), req = Req.World, n = 2 },
+        new() { name = "Tramonto", body = new(1f, 0.55f, 0.3f), band = new(0.55f, 0.15f, 0.5f), req = Req.World, n = 3 },
+        // missions
+        new() { name = "Tempesta", body = new(0.3f, 0.35f, 0.45f), band = new(1f, 0.9f, 0.3f), req = Req.HardLevels, n = 5 },
+        new() { name = "Vulcano", body = new(0.25f, 0.05f, 0.05f), band = new(1f, 0.3f, 0f), req = Req.HardLevels, n = 15 },
+        new() { name = "Diamante", body = new(0.9f, 1f, 1f), band = new(0.4f, 0.85f, 1f), req = Req.HardLevels, n = 30 },
+        new() { name = "Corona", body = new(1f, 0.85f, 0.3f), band = new(0.42f, 0.1f, 0.68f), req = Req.Crowns, n = 10 },
+        new() { name = "Abisso", body = new(0.05f, 0.1f, 0.25f), band = new(0.2f, 0.9f, 0.8f), req = Req.HardWorld, n = 1 },
+        new() { name = "Fenice", body = new(1f, 0.55f, 0.1f), band = new(0.9f, 0.1f, 0.1f), req = Req.HardWorld, n = 2 },
+        // secret levels (Worlds.Secret): a ring of dots, the only skins with a pattern
+        new() { name = "Gentiluomo", body = new(0.95f, 0.92f, 0.82f), band = new(0.05f, 0.3f, 0.18f), spots = new Color(1f, 0.78f, 0.2f), req = Req.Secret, n = 1 },
+        new() { name = "Murano", body = new(0.2f, 0.78f, 0.8f), band = new(1f, 0.45f, 0.35f), spots = new Color(1f, 1f, 1f), req = Req.Secret, n = 2 },
+        new() { name = "Jackpot", body = new(1f, 0.8f, 0.2f), band = new(0.7f, 0.05f, 0.15f), spots = new Color(0.05f, 0.05f, 0.08f), req = Req.Secret, n = 3 },
     };
 
     public static int SelectedSkin
@@ -121,7 +211,7 @@ public static class BallArt
         return Cached(n, () => Texture(n, n > 8 ? Colors[0] : color, color));
     }
 
-    public static Material CueMaterial(int skin) => Cached(-1 - skin, () => Texture(0, Skins[skin].body, Skins[skin].band));
+    public static Material CueMaterial(int skin) => Cached(-1 - skin, () => Texture(0, Skins[skin].body, Skins[skin].band, spots: Skins[skin].spots));
 
     // multiplayer player colors (also the triangle marks on their balls)
     public static readonly Color[] PlayerColors =
@@ -171,7 +261,7 @@ public static class BallArt
         return cache[key] = m;
     }
 
-    static Texture2D Texture(int n, Color body, Color bandColor, Color? mark = null)
+    static Texture2D Texture(int n, Color body, Color bandColor, Color? mark = null, Color? spots = null)
     {
         var white = Colors[0];
         var px = new Color[W * H];
@@ -189,6 +279,16 @@ public static class BallArt
                     for (int x = -DiscRadius; x <= DiscRadius; x++)
                         if (x * x + y * y <= DiscRadius * DiscRadius) px[(H / 2 + y) * W + cx + x] = white;
                 DrawNumber(px, n, cx, H / 2);
+            }
+
+        // secret skins: two rings of 8 dots, one on each half above / below the band (flat, read from the silhouette)
+        if (spots is Color sc)
+            for (int k = 0; k < 16; k++)
+            {
+                int cx = (k % 8) * W / 8 + (k < 8 ? 0 : W / 16), cy = k < 8 ? H * 41 / 50 : H * 9 / 50;
+                for (int y = -16; y <= 16; y++)
+                    for (int x = -27; x <= 27; x++) // wider in the texture: it narrows toward the poles
+                        if (x * x * 256 / 729 + y * y <= 256) px[(cy + y) * W + (cx + x + W) % W] = sc;
             }
 
         // owner marks: 4 triangles around the equator, between the number discs, plus one on each pole cap

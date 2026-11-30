@@ -8,6 +8,7 @@ using Unity.Networking.Transport.Relay;
 using Unity.Networking.Transport.Utilities;
 using Unity.Services.Authentication;
 using Unity.Services.Core;
+using Unity.Services.Multiplayer;
 using Unity.Services.Relay;
 using Unity.Services.Relay.Models;
 
@@ -19,8 +20,10 @@ public class Net : IDisposable
     public string Code { get; private set; }
     public Action<int, byte[]> onMessage;          // (from: player id on the host, 0 = host on a client, data)
     public Action<int> onConnected, onDisconnected; // host: player id; client: 0 = the host
+    public Unity.Networking.Transport.Error.DisconnectReason lastReason; // why the last Disconnect came (ClosedByRemote = closed on purpose)
 
     NetworkDriver driver;
+    IHostSession listing; // quick match: this match is listed in the public sessions (Sessions API used as a directory, not as the network)
     NetworkPipeline reliable, unreliable;
     readonly List<NetworkConnection> conns = new(); // host: player id = index + 1; client: [0] = host
 
@@ -57,10 +60,64 @@ public class Net : IDisposable
         conns.Add(driver.Connect(data.Endpoint));
     }
 
+    /// <summary>Client whose connection dropped: a new driver and a new Relay allocation on the same join code.</summary>
+    public async Task Rejoin()
+    {
+        if (driver.IsCreated) driver.Dispose();
+        conns.Clear();
+        await Join(Code);
+    }
+
+    /// <summary>Host: the connection that came in as player `from` takes back the seat of player `to` (rejoin); the old one is closed.</summary>
+    public void Move(int from, int to)
+    {
+        if (!IsHost || from == to || from - 1 >= conns.Count || to - 1 >= conns.Count) return;
+        if (conns[to - 1].IsCreated) driver.Disconnect(conns[to - 1]);
+        conns[to - 1] = conns[from - 1];
+        conns[from - 1] = default;
+    }
+
+    // quick match: the open lobbies are public sessions carrying the Relay join code in a property
+    const string CodeKey = "code";
+
+    /// <summary>Join code of an open public match, null if there is none.</summary>
+    public static async Task<string> FindQuick()
+    {
+        await SignIn();
+        var found = await MultiplayerService.Instance.QuerySessionsAsync(new QuerySessionsOptions
+        {
+            Count = 10, // no filter: a match is deleted from the list when it starts or closes (Unpublish)
+            SortOptions = { new SortOption(SortOrder.Descending, SortField.CreationTime) },
+        });
+        foreach (var s in found.Sessions)
+            if (s.Properties != null && s.Properties.TryGetValue(CodeKey, out var p) && !string.IsNullOrEmpty(p.Value)) return p.Value;
+        return null;
+    }
+
+    /// <summary>Host: list this match for quick match (strangers find it with FindQuick).</summary>
+    public async Task Publish(int maxPlayers)
+    {
+        listing = await MultiplayerService.Instance.CreateSessionAsync(new SessionOptions
+        {
+            MaxPlayers = maxPlayers,
+            IsPrivate = false,
+            SessionProperties = new() { [CodeKey] = new SessionProperty(Code, VisibilityPropertyOptions.Public) },
+        });
+    }
+
+    /// <summary>Host: take the match off the quick match list (started or closed).</summary>
+    public void Unpublish()
+    {
+        var s = listing;
+        listing = null;
+        s?.DeleteAsync().ContinueWith(t => { if (t.IsFaulted) UnityEngine.Debug.LogWarning("[Net] " + t.Exception?.GetBaseException().Message); });
+    }
+
     void Create(ref RelayServerData data)
     {
         var settings = new NetworkSettings(Allocator.Temp);
         settings.WithRelayParameters(ref data);
+        settings.WithNetworkConfigParameters(disconnectTimeoutMS: 10000); // a dropped client is noticed in 10 s (default 30), then it has RejoinWindow to come back
         settings.WithFragmentationStageParameters(payloadCapacity: 32 * 1024); // level text + ball list fit in one message
         driver = NetworkDriver.Create(settings);
         reliable = driver.CreatePipeline(typeof(FragmentationPipelineStage), typeof(ReliableSequencedPipelineStage));
@@ -95,6 +152,7 @@ public class Net : IDisposable
                 else if (type == NetworkEvent.Type.Connect) onConnected?.Invoke(from);
                 else if (type == NetworkEvent.Type.Disconnect)
                 {
+                    lastReason = reader.Length > 0 ? (Unity.Networking.Transport.Error.DisconnectReason)reader.ReadByte() : default;
                     conns[i] = default;
                     onDisconnected?.Invoke(from);
                 }
@@ -127,6 +185,7 @@ public class Net : IDisposable
 
     public void Dispose()
     {
+        Unpublish();
         if (!driver.IsCreated) return;
         driver.ScheduleUpdate().Complete();
         foreach (var c in conns) if (c.IsCreated) driver.Disconnect(c);

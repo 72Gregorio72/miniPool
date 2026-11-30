@@ -4,7 +4,7 @@ using UnityEngine;
 using UnityEngine.InputSystem;
 
 // Turn flow + HUD. Creates itself when Play starts, so no scene setup is needed.
-public class GameManager : MonoBehaviour
+public partial class GameManager : MonoBehaviour
 {
     enum State { Menu, Aiming, Rolling, GameOver, Multiplayer, Editor }
 
@@ -53,19 +53,44 @@ public class GameManager : MonoBehaviour
 
     public const string TestLevelKey = "MiniPool.TestLevel"; // set by the level editor's "Prova" button
 
-    // level beaten at least once
-    public static bool Completed(int index) => PlayerPrefs.GetInt($"MiniPool.done.{index}", 0) == 1;
+    // level beaten at least once, in any mode (opens the next level)
+    public static bool Completed(int index) => Beaten(index) || PlayerPrefs.GetInt($"MiniPool.easy.{index}", 0) == 1;
+    /// <summary>Beaten in normal or hard mode: only these count for skins (BallArt.Req).</summary>
+    public static bool Beaten(int index) => PlayerPrefs.GetInt($"MiniPool.done.{index}", 0) == 1;
+    /// <summary>Beaten in hard mode.</summary>
+    public static bool HardDone(int index) => PlayerPrefs.GetInt($"MiniPool.harddone.{index}", 0) == 1;
+    /// <summary>How many of the game's levels pass `done` (skin missions).</summary>
+    public static int Count(System.Func<int, bool> done) => AllLevels.Count(done);
+    // every level of the game, the worlds' secret ones too
+    static IEnumerable<int> AllLevels => Enumerable.Range(1, Worlds.Themes.Length * Worlds.LevelsPerWorld)
+        .Concat(Enumerable.Range(0, Worlds.Themes.Length).Select(Worlds.Secret));
+    /// <summary>Crowns owned (one per level, secret ones too): only a counter, shown next to the coins.</summary>
+    public static int CrownTotal => Rules.Crowns(AllLevels, Crown);
+    /// <summary>The world's secret level exists and every level of the world has its crown.</summary>
+    public static bool SecretOpen(int world) => Par(Worlds.Secret(world)) > 0
+        && Rules.SecretOpen(Enumerable.Range(1, Worlds.LevelsPerWorld).Count(b => Crown(Worlds.Level(world, b))), Worlds.LevelsPerWorld);
+
+    /// <summary>Coins: earned winning levels in normal / hard (Rules.Reward), spent on skins (BallArt.Req.Coins).</summary>
+    public static int Coins
+    {
+        get => CloudSync.Coins; // a wallet of per-device counters, so two devices never lose each other's coins
+        set => CloudSync.Coins = value;
+    }
 
     // fewest shots of a winning run (0 = never won); par = the level's "tiri" line (LevelBuilder.ParOf)
     public static int Best(int index) => PlayerPrefs.GetInt($"MiniPool.best.{index}", 0);
     /// <summary>Fewest lives used finishing the level, -1 = never finished (or finished before lives existed: 0 if it has a record).</summary>
+    /// <summary>Shots of the best run (fewest lives, then fewest shots); 0 = unknown. Old saves fall back to the record.</summary>
+    public static int Shots(int index) => PlayerPrefs.GetInt($"MiniPool.shots.{index}", Best(index));
     public static int Lives(int index) => PlayerPrefs.GetInt($"MiniPool.lives.{index}", Best(index) > 0 ? 0 : -1);
-    public static int Par(int index) => Resources.Load<TextAsset>($"Levels/level{index:00}") is { } t ? LevelBuilder.ParOf(t.text) : 0;
+    static readonly Dictionary<int, int> pars = new(); // skin checks ask for every level's par often
+    public static int Par(int index) => pars.TryGetValue(index, out int p) ? p
+        : pars[index] = Resources.Load<TextAsset>($"Levels/level{index:00}") is { } t ? LevelBuilder.ParOf(t.text) : 0;
     public static bool Crown(int index) => Rules.Crown(Best(index), Par(index));
 
-    // every level of the world beaten (with the crown if `crowns`): unlocks skins (BallArt.Skin.world)
-    public static bool WorldDone(int world, bool crowns) =>
-        Enumerable.Range(1, Worlds.LevelsPerWorld).Select(b => Worlds.Level(world, b)).All(lv => crowns ? Crown(lv) : Completed(lv));
+    // every level of the 0-based world passes `done` (Beaten, Crown, HardDone): unlocks skins (BallArt.Req)
+    public static bool WorldDone(int world, System.Func<int, bool> done) =>
+        Enumerable.Range(1, Worlds.LevelsPerWorld).Select(b => Worlds.Level(world, b)).All(done);
 
     // online table colors: a world theme (Worlds.Themes); the host's choice is used
     public static int TableSkin
@@ -74,11 +99,11 @@ public class GameManager : MonoBehaviour
         set { PlayerPrefs.SetInt("MiniPool.table", value); PlayerPrefs.Save(); } // saved at once: a crash must not lose a setting
     }
 
-    // hard mode: no cue ball aim line in the levels
-    public static bool HardMode
+    // easy: aim lines for the cue ball and the ball it hits, unlocks only levels; normal: cue ball line; hard: no line
+    public static Rules.Mode Mode
     {
-        get => PlayerPrefs.GetInt("MiniPool.hard", 0) == 1;
-        set { PlayerPrefs.SetInt("MiniPool.hard", value ? 1 : 0); PlayerPrefs.Save(); }
+        get => (Rules.Mode)Mathf.Clamp(PlayerPrefs.GetInt("MiniPool.mode", PlayerPrefs.GetInt("MiniPool.hard", 0) == 1 ? 2 : 1), 0, 2);
+        set { PlayerPrefs.SetInt("MiniPool.mode", (int)value); PlayerPrefs.Save(); }
     }
 
     // settings screen: master volume 0..1 and camera mouse sensitivity (multiplier)
@@ -107,6 +132,7 @@ public class GameManager : MonoBehaviour
 #endif
         cueCtl = gameObject.AddComponent<CueController>();
         cueCtl.onShot = OnShot;
+        cueCtl.shoot = (dir, speed, t, elev) => { rec?.Shot(dir, speed, t.x, t.y, elev); PoolPhysics.Shoot(cue, dir, speed, t.x, t.y, elev); };
         ui = gameObject.AddComponent<GameUI>();
         cueCtl.ui = ui;
         ui.onPlay = StartLevel;
@@ -115,7 +141,9 @@ public class GameManager : MonoBehaviour
         mp = gameObject.AddComponent<MultiplayerGame>();
         mp.ui = ui;
         mp.game = this;
-        ui.onHost = () => mp.Host(LevelBuilder.GoalToEight(Resources.Load<TextAsset>($"Levels/level{levels.FirstOrDefault():00}")?.text, Worlds.BallOf(levels.FirstOrDefault())));
+        string Golf() => LevelBuilder.GoalToEight(Resources.Load<TextAsset>($"Levels/level{levels.FirstOrDefault():00}")?.text, Worlds.BallOf(levels.FirstOrDefault()));
+        ui.onHost = () => mp.Host(Golf());
+        ui.onQuick = () => mp.Quick(Golf()); // quick match = minigolf only
         ui.onHostPool = () => mp.Host(Resources.Load<TextAsset>("PoolTable")?.text, pool: true);
         ui.onHostNine = () => mp.Host(Resources.Load<TextAsset>("PoolTable")?.text, pool: true, nine: true);
         ui.onJoin = mp.Join;
@@ -123,9 +151,10 @@ public class GameManager : MonoBehaviour
         editor.game = this;
         editor.ui = ui;
         ui.onCreate = editor.ShowList;
+        ui.onReplay = PlayReplay;
         levels = Resources.LoadAll<TextAsset>("Levels")
             .Select(t => t.name.StartsWith("level") && int.TryParse(t.name.Substring(5), out int i) ? i : 0)
-            .Where(i => i > 0).OrderBy(i => i).ToList();
+            .Where(i => i > 0 && !Worlds.IsSecret(i)).OrderBy(i => i).ToList(); // secret levels: GameUI.BuildWorld
         ui.levels = levels;
         if (test > 0) StartLevel(test);
         else { SetState(State.Menu); ui.ShowHome(); }
@@ -176,6 +205,7 @@ public class GameManager : MonoBehaviour
     {
         var t = Worlds.ThemeOf(world);
         LevelBuilder.SetTheme(t);
+        Sfx.PlayMusic(world); // the menus pick theirs after this (GameUI.ShowTable)
         var cam = Camera.main;
         cam.clearFlags = CameraClearFlags.SolidColor;
         cam.backgroundColor = t.sky;
@@ -191,13 +221,16 @@ public class GameManager : MonoBehaviour
     {
         run.attempts = 0;
         levelStart = Time.time;
+        StopReplay();
+        rec = customText == null ? new Replay { level = index, date = System.DateTime.Now.ToString("yyyy-MM-dd HH:mm") } : null;
         Load(index);
     }
 
     void Load(int index)
     {
         var asset = customText != null ? null : Resources.Load<TextAsset>($"Levels/level{index:00}");
-        string text = customText ?? (asset ? asset.text : null), name = customName ?? (asset ? asset.name : null);
+        string text = replay?.text ?? customText ?? (asset ? asset.text : null), name = customName ?? (asset ? asset.name : null);
+        if (replay == null && rec != null) { rec.text ??= text; rec.Add(Replay.Kind.Load); }
         if (text == null)
         {
             ShowMenu();
@@ -225,8 +258,8 @@ public class GameManager : MonoBehaviour
         };
         cueCtl.cue = cue;
         cueCtl.level = level;
-        cueCtl.guide = !HardMode;
-        cueCtl.guideHit = false; // only the cue ball's line
+        cueCtl.guide = Mode != Rules.Mode.Hard;
+        cueCtl.guideHit = Mode == Rules.Mode.Easy; // normal: only the cue ball's line
         run.Begin(LevelBuilder.FoulsOf(text));
         livesUsed = 0;
         checkpoints.Clear();
@@ -294,7 +327,7 @@ public class GameManager : MonoBehaviour
         state = s;
         if (s != State.Menu) Camera.main.fieldOfView = gameFov; // the menu camera may use another one
         if (!paused) Time.timeScale = 1; // slow motion ends with the shot
-        cueCtl.enabled = s == State.Aiming;
+        cueCtl.enabled = s == State.Aiming && replay == null; // a replay shoots by itself
         // the camera grabs the mouse (cursor lock), so it is off while a screen with buttons is up
         bool playing = s == State.Aiming || s == State.Rolling;
         if (cueCtl.orbit) cueCtl.orbit.enabled = playing;
@@ -333,14 +366,16 @@ public class GameManager : MonoBehaviour
 
     void Update()
     {
-        ui.SetHint(state == State.Aiming && !paused && !(cueCtl.orbit && cueCtl.orbit.Free) ? Hint() : null);
+        ui.SetHint(state == State.Aiming && !paused && replay == null && !(cueCtl.orbit && cueCtl.orbit.Free) ? Hint() : null);
         if (state is not (State.Menu or State.Editor)) Camera.main.fieldOfView = GameUI.GameFov(gameFov, Camera.main.aspect); // follows the phone turning
-        if (state != State.Multiplayer) ui.SetTouchHud(state is State.Aiming or State.Rolling && !paused, true, Undo, Back);
+        if (state != State.Multiplayer) ui.SetTouchHud(state is State.Aiming or State.Rolling && !paused && replay == null, true, Undo, Back);
         if (state is State.Multiplayer or State.Editor) return; // MultiplayerGame / LevelEditor drive
         if (state == State.Menu) { MenuCamera(); return; }
+        if (replay != null) { ReplayUpdate(); return; }
         var kb = Keyboard.current;
-        // Esc with the right button held cancels the shot (CueController); otherwise it opens/closes the pause menu
-        bool esc = (kb != null && kb.escapeKey.wasPressedThisFrame && ui.escFrame != Time.frameCount) || GameUI.EscTap;
+        // Esc with the right button held cancels the shot (CueController); otherwise it opens/closes the pause menu.
+        // Pad: Start = pause, B closes it (in a match B cancels the shot)
+        bool esc = ((kb != null && kb.escapeKey.wasPressedThisFrame || GamepadInput.Start || paused && GamepadInput.Cancel) && ui.escFrame != Time.frameCount) || GameUI.EscTap;
         GameUI.EscTap = false;
         if (paused)
         {
@@ -352,6 +387,7 @@ public class GameManager : MonoBehaviour
             Pause(true);
             return;
         }
+        if (state is State.Aiming or State.Rolling) GamepadInput.Claim();
         if (Keys.Down(Keys.Act.Restart)) { if (state == State.GameOver) StartLevel(levelIndex); else Load(levelIndex); }
         if (Keys.Down(Keys.Act.Menu)) { ShowMenu(); return; }
         int next = NextLevel();
@@ -360,7 +396,18 @@ public class GameManager : MonoBehaviour
         if (Keys.Down(Keys.Act.Back)) Back();
 
         if (level == null) return;
-        PoolPhysics.Simulate(level, Mathf.Min(Time.deltaTime, 0.05f));
+        float dt = Mathf.Min(Time.deltaTime, 0.05f);
+        if (state != State.GameOver) rec?.Step(dt); // the results screen isn't part of it
+        if (!SimStep(dt)) return;
+        if (Time.time - shotTime < 0.2f || level.balls.Any(b => b.gameObject.activeSelf && b.IsMoving)) return;
+        EndShot();
+    }
+
+    // one frame of physics with what goes with it: the camera follows, slow motion, balls that left the table are counted.
+    // false = not in a shot. The replay runs it with the recorded dt.
+    bool SimStep(float dt)
+    {
+        PoolPhysics.Simulate(level, dt);
         // camera follows the cue ball, or during the shot the numbered ball it hit (OrbitCamera smooths it, so it glides back
         // to the cue when the shot ends); not below the felt, so a pocketed ball doesn't drag it down
         var focus = state == State.Rolling && followBall ? followBall : cue;
@@ -369,11 +416,11 @@ public class GameManager : MonoBehaviour
             var p = focus.transform.position;
             cueCtl.orbit.follow = new Vector3(p.x, Mathf.Max(p.y, Ball.Radius), p.z);
         }
-        if (state != State.Rolling) return;
+        if (state != State.Rolling) return false;
 
         // slow motion while the level's ball rolls into a pocket (single player only: online the clock is the host's)
         var black = level.balls.FirstOrDefault(b => b.number == Goal);
-        float slow = black && Juice.Approach(level, black) > 0 ? Juice.SlowScale : 1;
+        float slow = black && replay == null && Juice.Approach(level, black) > 0 ? Juice.SlowScale : 1; // a replay already has the slow dt
         Time.timeScale = Mathf.MoveTowards(Time.timeScale, slow, Time.unscaledDeltaTime * 4);
 
         foreach (var b in level.balls)
@@ -383,13 +430,12 @@ public class GameManager : MonoBehaviour
             else lost.Add(b.number);
             b.gameObject.SetActive(false);
         }
-
-        if (Time.time - shotTime < 0.2f || level.balls.Any(b => b.gameObject.activeSelf && b.IsMoving)) return;
-        EndShot();
+        return true;
     }
 
     void EndShot()
     {
+        if (replay == null) rec?.Add(Replay.Kind.End);
         var end = run.EndShot(firstHit, potted, lost, Goal, out _);
         if (end == Rules.Run.End.Restart)
         {
@@ -427,6 +473,7 @@ public class GameManager : MonoBehaviour
     void Undo()
     {
         if (paused || checkpoints.Count == 0 || state is not (State.Aiming or State.Rolling) || state == State.Aiming && atCheckpoint) return;
+        if (replay == null) rec?.Add(Replay.Kind.Undo);
         takeCheckpoint = false; // the checkpoint stays the one we go back to
         Rewind(true);
     }
@@ -436,6 +483,7 @@ public class GameManager : MonoBehaviour
     void Back()
     {
         if (paused || state is not (State.Aiming or State.Rolling)) return;
+        if (replay == null) rec?.Add(Replay.Kind.Back);
         bool unsaved = state == State.Aiming && takeCheckpoint && !atCheckpoint;
         if (!unsaved)
         {
@@ -476,6 +524,7 @@ public class GameManager : MonoBehaviour
     void Win()
     {
         SetState(State.GameOver);
+        if (replay != null) { ReplayOver(); return; } // a replay changes no record
         int shots = run.shots, attempts = run.attempts;
         if (customText != null) // user level: no records, no unlocks
         {
@@ -484,24 +533,40 @@ public class GameManager : MonoBehaviour
             ui.ShowCustomResults(customName, shots, par, attempts, livesUsed, Time.time - levelStart, () => StartLevel(0), ShowMenu);
             return;
         }
-        bool first = !Completed(levelIndex), hadCrown = Crown(levelIndex);
+        var mode = Mode;
+        bool easy = mode == Rules.Mode.Easy;
+        bool first = !Completed(levelIndex), firstBeaten = !easy && !Beaten(levelIndex),
+            firstHard = mode == Rules.Mode.Hard && !HardDone(levelIndex), hadCrown = Crown(levelIndex);
         int best = Best(levelIndex);
-        var locked = Enumerable.Range(0, BallArt.Skins.Length).Where(s => !BallArt.Unlocked(s)).ToList();
-        PlayerPrefs.SetInt($"MiniPool.done.{levelIndex}", 1);
+        var lockedSkins = Enumerable.Range(0, BallArt.Skins.Length).Where(s => !BallArt.Unlocked(s)).ToList();
+        var lockedCues = Enumerable.Range(0, BallArt.Cues.Length).Where(s => !BallArt.CueUnlocked(s)).ToList();
+        PlayerPrefs.SetInt(easy ? $"MiniPool.easy.{levelIndex}" : $"MiniPool.done.{levelIndex}", 1); // easy opens the next level, nothing else
+        if (firstHard) PlayerPrefs.SetInt($"MiniPool.harddone.{levelIndex}", 1);
         int fewest = Lives(levelIndex);
-        if (fewest < 0 || livesUsed < fewest) PlayerPrefs.SetInt($"MiniPool.lives.{levelIndex}", livesUsed);
-        bool record = livesUsed == 0 && (best == 0 || shots < best); // the record (and so the crown) counts only runs with no lives used
+        if (!easy && (fewest < 0 || livesUsed < fewest || livesUsed == fewest && (Shots(levelIndex) == 0 || shots < Shots(levelIndex))))
+        {
+            PlayerPrefs.SetInt($"MiniPool.lives.{levelIndex}", livesUsed);
+            PlayerPrefs.SetInt($"MiniPool.shots.{levelIndex}", shots);
+        }
+        // the record (and so the crown) counts only runs with no lives used, never in easy mode
+        bool record = !easy && livesUsed == 0 && (best == 0 || shots < best);
         if (record) PlayerPrefs.SetInt($"MiniPool.best.{levelIndex}", shots);
         PlayerPrefs.Save();
 
         bool crown = Crown(levelIndex) && !hadCrown;
+        int coins = Rules.Reward(mode, firstBeaten, crown, firstHard, Worlds.IsSecret(levelIndex));
+        Coins += coins;
         Sfx.Play(crown ? Sfx.Kind.Crown : Sfx.Kind.Win, 1);
         var notes = new List<string>();
         if (crown) notes.Add("Corona conquistata!");
         else if (first) notes.Add("Primo completamento!");
         else if (record) notes.Add("Nuovo record!");
-        if (livesUsed > 0 && !Crown(levelIndex) && Rules.Crown(shots, par)) notes.Add("Corona solo senza usare vite: riprova senza");
-        notes.AddRange(locked.Where(BallArt.Unlocked).Select(s => $"Nuova skin sbloccata: {BallArt.Skins[s].name}"));
+        if (easy) notes.Add("Modalità facile: si sblocca solo il livello dopo (niente skin, monete, record)");
+        else if (livesUsed > 0 && !Crown(levelIndex) && Rules.Crown(shots, par)) notes.Add("Corona solo senza usare vite: riprova senza");
+        if (coins > 0) notes.Add($"+{coins} monete");
+        notes.AddRange(lockedSkins.Where(BallArt.Unlocked).Select(s => $"Nuova skin sbloccata: {BallArt.Skins[s].name}"));
+        notes.AddRange(lockedCues.Where(BallArt.CueUnlocked).Select(s => $"Nuova stecca sbloccata: {BallArt.Cues[s].name}"));
+        ui.saveReplay = rec != null ? SaveReplay : null;
         ui.ShowResults(levelIndex, NextLevel(), shots, par, attempts, livesUsed, Time.time - levelStart, string.Join("\n", notes));
     }
 
@@ -519,6 +584,14 @@ public class GameManager : MonoBehaviour
             _ => null,
         };
         string K(Keys.Act a) => $"[{Keys.Name(a)}]";
+        if (GamepadInput.Active) return levelIndex switch
+        {
+            1 => cueCtl.Pulling ? "Lascia [RT] per tirare" : "Premi [RT] per caricare il tiro: più lo premi, più è forte",
+            2 => cueCtl.Pulling ? "[B] annulla il tiro"
+                : $"[LS] mira   {K(Keys.Act.AimLeft)} {K(Keys.Act.AimRight)} mira fine\n[RS] guarda senza muovere la stecca   {K(Keys.Act.LookBack)} torna dietro\n[↑] / [↓] zoom   {K(Keys.Act.TopView)} dall'alto   [LT] + [LS] effetto sulla bianca",
+            7 => $"{K(Keys.Act.CueUp)} / {K(Keys.Act.CueDown)} alzano e abbassano la stecca: dall'alto la bianca gira",
+            _ => null,
+        };
         return levelIndex switch
         {
             1 => cueCtl.Pulling ? "Rilascia [DESTRO] per tirare" : "Tieni [DESTRO] e tira il mouse indietro per caricare il tiro",

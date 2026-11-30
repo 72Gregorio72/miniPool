@@ -367,6 +367,7 @@ public static partial class LevelBuilder
             return p;
         }
         bool raised = false;
+        var decks = new List<(int f, Vector2Int k)>(); // old bridges: a slab, the ball rolls under it
         int floor = 0;
         var at = Vector2Int.zero;
         var chunk = new System.Text.StringBuilder();
@@ -393,7 +394,7 @@ public static partial class LevelBuilder
                 if (c == Bridge || (OnTop(c) && under.GetValueOrDefault(k) == Bridge))
                 {
                     low[k] = floor + Mathf.Max(n - BridgeClearance, 0);
-                    if (low[k] != f) P(low[k]).cells[k] = '.';
+                    if (low[k] != f) { P(low[k]).cells[k] = '.'; decks.Add((f, k)); }
                     if (c == Bridge) c = '.';
                 }
                 else if (under.TryGetValue(k, out char u)) P(f).under[k] = u;
@@ -419,6 +420,7 @@ public static partial class LevelBuilder
         Flush();
         if (raised || SectionLines(text).Any(f => f.Length == 1 && f[0] == SolidTag))
             foreach (var p in plans.Values) p.solid.UnionWith(p.cells.Keys);
+        foreach (var (f, k) in decks) P(f).solid.Remove(k);
         return plans;
     }
 
@@ -853,7 +855,7 @@ public static partial class LevelBuilder
                     {
                         var g = main.sheets[j];
                         bool has = !IsVoid(At(g.ground, c));
-                        if (g.floor == s.floor - 1 || (solid && !has))
+                        if (g.floor == s.floor - 1 || solid) // a column also walls the floor it stands on, not only the empty ones above it
                             g.walls.Add(SquareWall(new Vector3(x, g.BaseY(c), z), s.BaseY(c) - FloorStep * 0.6f)); // a ball rolling off the top doesn't touch it
                         if (has || !solid) break;
                     }

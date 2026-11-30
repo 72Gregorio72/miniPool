@@ -49,7 +49,7 @@ public static partial class LevelBuilder
     };
 
     // cue rack: center height above the floor, standing cue length, distance between slots (GameUI.ShowCues frames it)
-    public const float RackMid = 6.9f, RackCueLength = 9.4f, RackSpacing = 0.6f, RackOut = 0.28f; // RackOut: cue axis off the wall
+    public const float RackMid = 6.9f, RackCueLength = 9.4f, RackSpacing = 0.45f, RackOut = 0.28f; // RackOut: cue axis off the wall
     static readonly Color[][] Paintings =
     {
         new[] { new Color(0.5f, 0.65f, 0.75f), new Color(0.35f, 0.5f, 0.28f), new Color(0.22f, 0.35f, 0.2f) },   // hills
@@ -131,10 +131,10 @@ public static partial class LevelBuilder
 
             if (i == 1) // cue rack in the middle of the wall behind the table (default camera looks toward +x)
             {
-                float c = length / 2;
-                Rect(DarkWood, c - 2, c + 2, 1.6f, 12.5f, 0.1f);
-                Rect(look.railWood, c - 2.2f, c + 2.2f, 2, 2.6f, 0.45f);
-                Rect(look.railWood, c - 2.2f, c + 2.2f, 10.6f, 11.2f, 0.45f);
+                float c = length / 2, half = Mathf.Max(2, BallArt.Cues.Length * RackSpacing / 2 + 0.3f); // as wide as the cues need
+                Rect(DarkWood, c - half, c + half, 1.6f, 12.5f, 0.1f);
+                Rect(look.railWood, c - half - 0.2f, c + half + 0.2f, 2, 2.6f, 0.45f);
+                Rect(look.railWood, c - half - 0.2f, c + half + 0.2f, 10.6f, 11.2f, 0.45f);
                 // the cue skins (BallArt.Cues) as real Cue models, child k = skin k, locked ones dark; the skin menu
                 // (GameUI.ShowCues) looks at "CueRack" from its forward side
                 var rack = new GameObject("CueRack").transform;

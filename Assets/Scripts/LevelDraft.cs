@@ -17,7 +17,7 @@ public class LevelDraft
         public Brush(string label, char c, Color color, int category) { this.label = label; this.c = c; this.color = color; this.category = category; }
     }
 
-    public static readonly string[] Categories = { "Tavolo", "Palle", "Ostacoli", "Effetti", "Mobili" };
+    public static readonly string[] Categories = { "Tavolo", "Palle", "Ostacoli", "Effetti", "Mobili", "Animali" };
 
     public static readonly Brush[] Brushes =
     {
@@ -46,7 +46,7 @@ public class LevelDraft
         new("Portale aranc.", LevelBuilder.PortalOrange, new Color(1f, 0.6f, 0.2f), 3),
         new("Ghiaccio", 'I', new Color(0.75f, 0.9f, 1f), 3),
         new("Sabbia", 'M', new Color(0.95f, 0.8f, 0.5f), 3),
-        new("Verme della sabbia", LevelBuilder.Worm, new Color(0.72f, 0.55f, 0.28f), 3),
+        new("Verme della sabbia", LevelBuilder.Worm, new Color(0.72f, 0.55f, 0.28f), 5),
         new("Acqua", LevelBuilder.Water, new Color(0.3f, 0.6f, 1f), 3),
         new("Lava", LevelBuilder.Lava, new Color(1f, 0.4f, 0.1f), 2),
         new("Tombino", 'W', new Color(0.5f, 0.5f, 0.55f), 3),
@@ -55,8 +55,8 @@ public class LevelDraft
         new("Vortice orario", LevelBuilder.Vortex, new Color(0.3f, 0.85f, 0.9f), 3),
         new("Vortice antiorario", LevelBuilder.VortexCcw, new Color(0.3f, 0.7f, 0.95f), 3),
         new("Cannone (R)", LevelBuilder.Cannon, new Color(0.55f, 0.5f, 0.65f), 3),
-        new("Pinguino", LevelBuilder.Penguin, new Color(0.15f, 0.18f, 0.28f), 3),
-        new("Zona pinguino", LevelBuilder.PenguinZone, new Color(0.93f, 0.97f, 1f), 3),
+        new("Pinguino", LevelBuilder.Penguin, new Color(0.15f, 0.18f, 0.28f), 5),
+        new("Zona pinguino", LevelBuilder.PenguinZone, new Color(0.93f, 0.97f, 1f), 5),
         new("Nastro (R)", 'N', new Color(0.5f, 0.5f, 0.55f), 4),
         new("Piattaforma", LevelBuilder.PlatformTile, new Color(0.4f, 0.8f, 0.65f), 4),
         new("Sega (R)", LevelBuilder.Saw, new Color(0.85f, 0.85f, 0.9f), 4),           // rides its track like a platform
@@ -108,6 +108,7 @@ public class LevelDraft
         [LevelBuilder.Saw] = "Sega: lama che gira e segue gli estensori; la palla che la tocca muore.",
         [LevelBuilder.Track] = "Estensore: pezzo di percorso per piattaforme e seghe; chi ci arriva gira verso la sua direzione. W / S lo girano in su / giù: la piattaforma sale (scende) all'estensore sopra (sotto).",
         [' '] = "Gomma: cancella tile, moduli e palle (con «Sovrapposizione: sì» solo il modulo in cima).",
+        [BallEraser] = "Gomma palle: cancella solo le palle, tavolo e moduli restano.",
     };
 
     /// <summary>What the brush does, for the editor HUD ("" for the tools).</summary>
@@ -119,7 +120,7 @@ public class LevelDraft
     }
 
     public const string BallChars = "123456789ABCDEF";
-    public const char MoveTool = '\u0001', CopyTool = '\u0002'; // brush values that aren't tiles
+    public const char MoveTool = '\u0001', CopyTool = '\u0002', BallEraser = '\u0003'; // brush values that aren't tiles
     public const int MaxFloor = 6, RotateStep = 15;
 
     public static bool IsTool(char c) => c is MoveTool or CopyTool;
@@ -411,6 +412,12 @@ public class LevelDraft
     {
         this.floor = floor;
         if (IsTool(brush)) return !rectStart.HasValue && Paste(cell, sub);
+        if (brush == BallEraser) // every ball on the tiles of the cell / rectangle, nothing else
+        {
+            var a = rectStart ?? cell;
+            Vector2Int min = Vector2Int.Min(a, cell), max = Vector2Int.Max(a, cell);
+            return RemoveObjects(o => { var t = TileOf(o.Key); return t.x >= min.x && t.x <= max.x && t.y >= min.y && t.y <= max.y; });
+        }
         char c = erase ? ' ' : brush;
         if (!LevelBuilder.IsObject(brush)) return Paint(rectStart ?? cell, cell, c, angle, floor, stack);
         if (erase) return RemoveObjects(o => Dist(o.Key, sub) < 0.4f);

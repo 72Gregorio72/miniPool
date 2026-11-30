@@ -62,11 +62,13 @@ public class LevelEditor : MonoBehaviour
     public bool stack;
     public bool fill;   // Secchiello (F): a click paints the whole joined area (LevelDraft.Fill)
     public bool placingStart; // "Da qui": the next click on the table playtests with the cue ball there
-    bool showGrid = true; // G
+    public bool showGrid = true; // G
+    public bool rect;    // Rettangolo (like Shift): a drag paints a rectangle, for fingers too
+    public bool picking; // Pipetta from the Modifica tab: the next click on the table picks (like P / Shift+click)
     public readonly List<char> recent = new(); // last brushes used, newest first
     const int MaxRecent = 6;
     public bool column; // "Colonna piena": what gets painted is full down to what's under it (LevelDraft.column)
-    char buildBrush = '.'; // the Build tab's brush, back when you return to it
+    public char buildBrush { get; private set; } = '.'; // the Build tab's brush, back when you return to it
 
     readonly List<(string text, Vector2Int min)> undo = new(), redo = new();
     public bool CanUndo => undo.Count > 0;
@@ -410,6 +412,25 @@ public class LevelEditor : MonoBehaviour
 
     static int CategoryOf(char c) => LevelDraft.Brushes.Where(b => b.c == c).Select(b => b.category).DefaultIfEmpty(1).First(); // the numbered balls aren't in Brushes
 
+    public void ToggleGrid()
+    {
+        showGrid = !showGrid;
+        if (grid) grid.SetActive(showGrid);
+        ShowHud();
+    }
+
+    public void ToggleRect()
+    {
+        rect = !rect;
+        ShowHud();
+    }
+
+    public void TogglePick()
+    {
+        picking = !picking;
+        ShowHud();
+    }
+
     public void ToggleFill()
     {
         fill = !fill;
@@ -735,6 +756,42 @@ public class LevelEditor : MonoBehaviour
         catch (System.Exception ex) { ui.Toast("Non riesco: " + Short(ex)); }
     }
 
+    /// <summary>"Segnala": one report of this player (server: enough of them and it leaves the lists).</summary>
+    public async void Report(Community.Entry e, List<Community.Entry> list)
+    {
+        try
+        {
+            e.reported = (await Community.Report(e.id)).reported;
+            ui.Toast("Segnalazione inviata, grazie");
+            if (ui.OnCommunity) ui.ShowCommunity(this, list);
+        }
+        catch (System.Exception ex) { ui.Toast("Non riesco: " + Short(ex)); }
+    }
+
+    /// <summary>Today's community level, the same for everyone (server); winning it pays Profile.DailyCoins once a day (not in easy mode, like Rules.Reward).</summary>
+    public async void PlayDaily()
+    {
+        Community.Daily daily;
+        try { daily = await Community.GetDaily(); }
+        catch (System.Exception ex) { ui.Toast("Sfida non raggiungibile: " + Short(ex)); return; }
+        if (daily.entry == null || !Playable(daily.entry)) { ui.Toast("Ancora nessuna sfida: la Community è vuota"); return; }
+        if (!ui.OnCommunity) return; // left the screen while it loaded
+        ui.Toast(daily.claimed ? "Sfida di oggi già vinta: si gioca senza premio" : $"Sfida del giorno: vincila per {daily.coins} monete");
+        game.PlayCustom(daily.entry.text, daily.entry.name, () => { game.BackToMenu(); ShowCommunity(); }, async () =>
+        {
+            if (daily.claimed || GameManager.Mode == Rules.Mode.Easy) return;
+            try
+            {
+                int coins = await Community.DailyDone();
+                daily.claimed = true;
+                if (coins <= 0) return;
+                GameManager.Coins += coins;
+                ui.Toast($"Sfida del giorno vinta: +{coins} monete");
+            }
+            catch (System.Exception ex) { ui.Toast("Premio non arrivato: " + Short(ex)); }
+        });
+    }
+
     // ---------- undo ----------
 
     (string, Vector2Int) Snapshot() => (d.GetText(out var min), min);
@@ -792,7 +849,7 @@ public class LevelEditor : MonoBehaviour
         if (kb != null) Keys(kb);
         if (!enabled) return; // a key left the editor (playtest, exit)
         bool ctrl = kb != null && kb.ctrlKey.isPressed, shift = kb != null && kb.shiftKey.isPressed;
-        erase = !IsToolBrush && (ctrl || brush == ' ');
+        erase = !IsToolBrush && (ctrl || brush is ' ' or LevelDraft.BallEraser);
         if (touch) TouchInput(Touchscreen.current);
         else
         {
@@ -836,7 +893,7 @@ public class LevelEditor : MonoBehaviour
     // off = a drag pans the table under the pointer, a press released without moving is a click
     void PointerInput(bool down, bool held, bool up, Vector2 pos, Vector2 delta, bool shift)
     {
-        if (down) { painting = swipe || shift || placingStart; panning = false; }
+        if (down) { painting = swipe || shift || rect || placingStart; panning = false; }
         if (painting) { PaintInput(down, held, up, shift); if (up) painting = false; return; }
         if (held && !down && !panning && (pos - dragFrom).sqrMagnitude > TapSlop * TapSlop) panning = true;
         if (panning) { hit = false; if (held) Pan(pos - delta, pos); }
@@ -923,6 +980,7 @@ public class LevelEditor : MonoBehaviour
     void Keys(Keyboard kb)
     {
         bool ctrl = kb.ctrlKey.isPressed, shift = kb.shiftKey.isPressed;
+        if (Mouse.current != null && Mouse.current.rightButton.isPressed) return; // right held: the letters fly the camera
         if (ctrl && kb.zKey.wasPressedThisFrame) { if (shift) Redo(); else Undo(); }
         if (ctrl && kb.yKey.wasPressedThisFrame) Redo();
         if (ctrl && kb.sKey.wasPressedThisFrame) Save();
@@ -949,7 +1007,7 @@ public class LevelEditor : MonoBehaviour
         if (kb.pKey.wasPressedThisFrame) Pick();
         if (kb.fKey.wasPressedThisFrame && !ctrl) ToggleFill();
         if (kb.xKey.wasPressedThisFrame && TurningClip) Mirror();
-        if (kb.gKey.wasPressedThisFrame && grid) grid.SetActive(showGrid = !showGrid);
+        if (kb.gKey.wasPressedThisFrame) ToggleGrid();
         if (kb.pageUpKey.wasPressedThisFrame) ChangeFloor(1);
         if (kb.pageDownKey.wasPressedThisFrame) ChangeFloor(-1);
         if (kb.tKey.wasPressedThisFrame) TopView();
@@ -958,34 +1016,47 @@ public class LevelEditor : MonoBehaviour
         {
             if (placingStart) { placingStart = false; ShowHud(); }
             else if (rectStart.HasValue) { rectStart = null; stroke = false; }
+            else if (picking) TogglePick();
             else if (d.clip != null) CancelClip();
             else Exit();
         }
     }
 
+    // like Unity's Scene view: right drag looks around (the camera turns in place), right + WASD / QE flies (Shift faster),
+    // middle drag pans, Alt + left orbits, Alt + right and the wheel zoom; the arrows move the view
     void CameraInput(Keyboard kb, Mouse mouse, bool overUi)
     {
         bool alt = kb != null && kb.altKey.isPressed;
         var delta = mouse.delta.ReadValue();
-        float k = distance * 0.0016f * GameManager.Sensitivity;
-        var flatRot = Quaternion.Euler(0, yaw, 0);
-        if (mouse.rightButton.isPressed) focus -= flatRot * new Vector3(delta.x, 0, delta.y) * k; // drag the table
-        if (mouse.middleButton.isPressed || (alt && mouse.leftButton.isPressed))
+        float turn = 0.25f * GameManager.Sensitivity;
+        bool right = mouse.rightButton.isPressed;
+        if (mouse.middleButton.isPressed) Pan(mouse.position.ReadValue() - delta, mouse.position.ReadValue());
+        if (alt && mouse.leftButton.isPressed)
         {
-            yaw += delta.x * 0.25f * GameManager.Sensitivity;
-            pitch = Mathf.Clamp(pitch - delta.y * 0.25f * GameManager.Sensitivity, 15, 89.9f);
+            yaw += delta.x * turn;
+            pitch = Mathf.Clamp(pitch - delta.y * turn, 15, 89.9f);
+        }
+        else if (alt && right) distance = Mathf.Clamp(distance * Mathf.Pow(0.995f, delta.x - delta.y), 3, 80);
+        else if (right)
+        {
+            var eye = focus - Quaternion.Euler(pitch, yaw, 0) * Vector3.forward * distance; // the camera stays, the view turns
+            yaw += delta.x * turn;
+            pitch = Mathf.Clamp(pitch - delta.y * turn, 15, 89.9f);
+            focus = eye + Quaternion.Euler(pitch, yaw, 0) * Vector3.forward * distance;
         }
         if (!overUi)
         {
             float scroll = mouse.scroll.ReadValue().y;
             if (scroll != 0) distance = Mathf.Clamp(distance * Mathf.Pow(0.9f, Mathf.Sign(scroll)), 3, 80);
         }
-        if (kb != null && !kb.ctrlKey.isPressed)
-        {
-            var move = new Vector3((kb.dKey.isPressed || kb.rightArrowKey.isPressed ? 1 : 0) - (kb.aKey.isPressed || kb.leftArrowKey.isPressed ? 1 : 0), 0,
-                (kb.wKey.isPressed && !WsBrush || kb.upArrowKey.isPressed ? 1 : 0) - (kb.sKey.isPressed && !WsBrush || kb.downArrowKey.isPressed ? 1 : 0)); // W / S tilt a track piece, set a cannon's range
-            focus += flatRot * move * (distance * 0.8f * Time.unscaledDeltaTime);
-        }
+        if (kb == null || kb.ctrlKey.isPressed) return;
+        var rot = Quaternion.Euler(pitch, yaw, 0);
+        var move = Quaternion.Euler(0, yaw, 0) * new Vector3((kb.rightArrowKey.isPressed ? 1 : 0) - (kb.leftArrowKey.isPressed ? 1 : 0), 0,
+            (kb.upArrowKey.isPressed ? 1 : 0) - (kb.downArrowKey.isPressed ? 1 : 0));
+        if (right) // fly: forward is where the camera looks
+            move += rot * new Vector3((kb.dKey.isPressed ? 1 : 0) - (kb.aKey.isPressed ? 1 : 0), 0, (kb.wKey.isPressed ? 1 : 0) - (kb.sKey.isPressed ? 1 : 0))
+                + Vector3.up * ((kb.eKey.isPressed ? 1 : 0) - (kb.qKey.isPressed ? 1 : 0));
+        focus += move * (distance * 0.8f * (kb.shiftKey.isPressed ? 3 : 1) * Time.unscaledDeltaTime);
     }
 
     void PlaceCamera()
@@ -1014,6 +1085,11 @@ public class LevelEditor : MonoBehaviour
             if (pressed && hit) PlaytestFrom(sub);
             return;
         }
+        if (picking)
+        {
+            if (pressed && hit) { picking = false; if (!PickAnyFloor()) Pick(); ShowHud(); }
+            return;
+        }
         if (pressed && hit)
         {
             shiftPick = shift;
@@ -1037,7 +1113,7 @@ public class LevelEditor : MonoBehaviour
                 stroke = true;
                 strokeSaved = false;
                 lastPaint = default;
-                if (shift) rectStart = cell; // a ball brush has no rectangle: the click paints on release (or picks)
+                if (shift || rect) rectStart = cell; // a ball brush has no rectangle: the click paints on release (or picks)
                 else Paint();
             }
         }
@@ -1074,8 +1150,6 @@ public class LevelEditor : MonoBehaviour
         Pop();
     }
 
-    bool WsBrush => brush is LevelBuilder.Track or LevelBuilder.Cannon || LevelBuilder.Linked(brush);
-
     /// <summary>The gate / button brush's color one step on (auto, red, blue, ...).</summary>
     public void StepLink(int dir)
     {
@@ -1083,7 +1157,7 @@ public class LevelEditor : MonoBehaviour
         ShowHud();
     }
 
-    bool Filling => fill && !IsObjectBrush && !IsToolBrush && !rectStart.HasValue;
+    bool Filling => fill && !IsObjectBrush && !IsToolBrush && brush != LevelDraft.BallEraser && !rectStart.HasValue;
 
     // the brush where the mouse is: the secchiello fills the joined area, anything else is LevelDraft.Apply
     bool ApplyBrush()

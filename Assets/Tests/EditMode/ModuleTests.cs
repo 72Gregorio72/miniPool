@@ -330,6 +330,35 @@ public class ModuleTests
         Assert.AreEqual(Step + R, b.transform.position.y, 1e-3f, "on the upper floor, not bounced over the rail");
     }
 
+    [Test] public void Ramp_FromBehind_IsAWall()
+    {
+        Lane("#..S..0..#", "> 3 1 90\n"); // high edge at x = 3.5, nothing up there
+        var b = lv.balls[0];
+        PoolPhysics.Shoot(b, Vector3.left, 6, 0, 0.4f);
+        float minX = 9;
+        for (int i = 0; i < 100; i++)
+        {
+            PoolPhysics.Simulate(lv, 0.01f);
+            minX = Mathf.Min(minX, b.transform.position.x);
+        }
+        Assert.Greater(minX, 3.6f, "bounced off the ramp's back");
+        Assert.AreEqual(R, b.transform.position.y, 1e-3f, "stayed on floor 0");
+    }
+
+    [Test] public void Column_OverFelt_IsAWallOnTheFloorItStandsOn()
+    {
+        Build("#########\n#0......#\n#########\npiano 2 4 1\n.\n---\ncolonne 0,0\n"); // column 2 floors up, felt on floor 0 under it
+        var b = lv.balls[0];
+        PoolPhysics.Shoot(b, Vector3.right, 6, 0, 0.4f);
+        float maxX = 0;
+        for (int i = 0; i < 100; i++)
+        {
+            PoolPhysics.Simulate(lv, 0.01f);
+            maxX = Mathf.Max(maxX, b.transform.position.x);
+        }
+        Assert.Less(maxX, 3.4f, "bounced off the column");
+    }
+
     [Test] public void Ramp_SlowBallRollsBack()
     {
         Lane("#0.S...............#", "> 3 1 90\n" + Floors(4, 19, 1, 1));

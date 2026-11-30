@@ -16,7 +16,7 @@ using UnityEngine.InputSystem;
 public partial class MultiplayerGame : MonoBehaviour
 {
     public const int MaxPlayers = 8, TargetScore = 10;
-    const byte Protocol = 3; // bumped when a message changes shape: a Hello with another version is kicked (OnMessage)
+    const byte Protocol = 4; // bumped when a message changes shape: a Hello with another version is kicked (OnMessage)
     const byte Hello = 1, Lobby = 2, Round = 3, State = 4, Shoot = 5, Toast = 6, RoundEnd = 7, Build = 8, Pick = 9, Place = 10, Done = 11, PocketMsg = 12,
         PoolEnd = 13, PlaceCue = 14, Aim = 15;
 
@@ -41,6 +41,8 @@ public partial class MultiplayerGame : MonoBehaviour
         public int group; // 8-ball: Rules.GroupOf group (0 = table still open)
         public int piece = -1; // build phase: picked field piece (-1 = not yet), attached (or skipped)
         public bool placed;
+        public string token;     // from their Hello: who they are when they come back (MultiplayerGame.Online)
+        public float away = -1;  // connection lost at this time (unscaled), seat kept for RejoinWindow; -1 = connected
         public readonly List<int> potted = new(), lost = new();
     }
 
@@ -66,7 +68,8 @@ public partial class MultiplayerGame : MonoBehaviour
 
     // ---------- lobby ----------
 
-    public async void Host(string levelSource, bool pool = false, bool nine = false)
+    // quick = listed for quick match (minigolf), otherwise only the code gets you in
+    public async void Host(string levelSource, bool pool = false, bool nine = false, bool quick = false)
     {
         if (string.IsNullOrEmpty(levelSource)) { ui.ShowMultiplayer("Nessun livello in Resources/Levels"); return; }
         ui.ShowMultiplayer("Creo la partita…");
@@ -75,7 +78,13 @@ public partial class MultiplayerGame : MonoBehaviour
         this.nine = nine;
         lines = pool ? 1 : 0;
         net = NewNet();
-        try { await net.Host(MaxPlayers); }
+        try
+        {
+            var n = net;
+            await n.Host(MaxPlayers);
+            if (quick) await n.Publish(MaxPlayers);
+            if (net != n) { n.Dispose(); return; } // left while it was being created
+        }
         catch (Exception e) { Fail("Impossibile creare la partita: " + e.Message); return; }
         GUIUtility.systemCopyBuffer = net.Code; // paste it with Ctrl+V in the other window
         me = 0;
@@ -98,19 +107,32 @@ public partial class MultiplayerGame : MonoBehaviour
     Net NewNet()
     {
         Application.runInBackground = true;
+        token = Guid.NewGuid().ToString("N");
+        rejoinUntil = -1;
+        phase = null;
         return new Net { onMessage = OnMessage, onConnected = OnConnected, onDisconnected = OnDisconnected };
     }
 
     void OnConnected(int id)
     {
-        if (!net.IsHost) net.Send(0, Net.Msg(Hello, w => { w.Write(Protocol); w.Write(BallArt.SelectedSkin); }));
-        else if (started || players.Count >= (pool ? 2 : MaxPlayers)) net.Kick(id); // no joining a match in progress
+        if (!net.IsHost) net.Send(0, Net.Msg(Hello, w => { w.Write(Protocol); w.Write(BallArt.SelectedSkin); w.Write(token); }));
+        else if (!started && players.Count >= (pool ? 2 : MaxPlayers)) net.Kick(id); // started: only a rejoin gets in (Hello)
     }
 
     void OnDisconnected(int id)
     {
-        if (!net.IsHost) { Fail("La partita è stata chiusa dall'host"); return; }
-        if (!players.TryGetValue(id, out var p)) return;
+        if (!net.IsHost) { HostLost(); return; }
+        if (!players.TryGetValue(id, out var p) || p.gone) return;
+        if (!started) { players.Remove(id); BroadcastLobby(); return; }
+        if (p.away >= 0) return;
+        p.away = Time.unscaledTime; // seat kept for RejoinWindow (CheckAway)
+        ToastAll($"{Tag(id)} ha perso la connessione: lo aspetto 30 s");
+    }
+
+    // player id is out for good: their balls go, an 8-ball match is lost
+    void Gone(int id)
+    {
+        if (!players.TryGetValue(id, out var p) || p.gone) return;
         if (!started) { players.Remove(id); BroadcastLobby(); return; }
         p.gone = true;
         if (pool) { if (playing) EndPool(players.Values.First(q => !q.gone).id, $"{Tag(id)} è uscito"); return; }
@@ -120,10 +142,11 @@ public partial class MultiplayerGame : MonoBehaviour
 
     void BroadcastLobby()
     {
-        foreach (var id in players.Keys.Where(id => id != 0))
-            net.Send(id, Net.Msg(Lobby, w => { w.Write(id); w.Write(pool); w.Write(nine); w.Write(lines); w.Write(tableSkin); WritePlayers(w); }));
+        foreach (var id in players.Keys.Where(id => id != 0)) net.Send(id, LobbyMsg(id));
         ShowLobby();
     }
+
+    byte[] LobbyMsg(int id) => Net.Msg(Lobby, w => { w.Write(id); w.Write(pool); w.Write(nine); w.Write(lines); w.Write(tableSkin); WritePlayers(w); });
 
     void ShowLobby() => ui.ShowLobby(net.Code, players.Values.Select(p => (p.skin, PlayerColor(p.id), Name(p.id))).ToList(), net.IsHost,
         !pool || players.Count == 2 ? (Action)StartRound : null, Leave,
@@ -150,6 +173,9 @@ public partial class MultiplayerGame : MonoBehaviour
     {
         net?.Dispose();
         net = null;
+        rejoinUntil = -1;
+        phase = null;
+        Sfx.tap = null;
         if (level != null) Destroy(level.root.gameObject);
         level = null;
         if (cueCtl) cueCtl.enabled = false;
@@ -177,7 +203,7 @@ public partial class MultiplayerGame : MonoBehaviour
         catch (Exception e)
         {
             Debug.LogWarning($"[Net] messaggio non valido da {from}: {e.Message}");
-            if (net.IsHost) { net.Kick(from); OnDisconnected(from); } // Kick raises no Disconnect event
+            if (net.IsHost) { net.Kick(from); Gone(from); } // Kick raises no Disconnect event
             else Fail("Messaggio non valido dall'host (versione del gioco diversa?)");
         }
     }
@@ -188,11 +214,19 @@ public partial class MultiplayerGame : MonoBehaviour
         byte type = r.ReadByte();
         if (net.IsHost)
         {
-            if (type == Hello && !started)
+            if (type == Hello && !players.ContainsKey(from))
             {
                 if (r.ReadByte() != Protocol) throw new InvalidDataException("versione del protocollo diversa");
-                players[from] = new Player { id = from, skin = Mathf.Clamp(r.ReadInt32(), 0, BallArt.Skins.Length - 1) };
-                BroadcastLobby();
+                int skin = Mathf.Clamp(r.ReadInt32(), 0, BallArt.Skins.Length - 1);
+                string tok = r.ReadString();
+                int seat = RejoinSeat(tok, players.Values.Select(p => (p.id, p.token, p.gone)));
+                if (seat >= 0) Rejoined(from, seat);
+                else if (started) net.Kick(from); // no joining a match in progress
+                else
+                {
+                    players[from] = new Player { id = from, skin = skin, token = tok };
+                    BroadcastLobby();
+                }
             }
             else if (type == Shoot && playing)
                 ApplyShot(from, new Vector3(r.ReadSingle(), 0, r.ReadSingle()).normalized, Mathf.Clamp(r.ReadSingle(), 0, 40),
@@ -205,6 +239,7 @@ public partial class MultiplayerGame : MonoBehaviour
         switch (type)
         {
             case Lobby:
+                rejoinUntil = -1; // (back) in: a rejoin gets the round and the phase right after
                 me = r.ReadInt32();
                 pool = r.ReadBoolean();
                 nine = r.ReadBoolean();
@@ -257,6 +292,8 @@ public partial class MultiplayerGame : MonoBehaviour
     void StartRound()
     {
         if (!net.IsHost) return;
+        net.Unpublish(); // off the quick match list
+        phase = null;
         if (pool) { StartPool(); return; }
         started = true;
         round++;
@@ -284,19 +321,7 @@ public partial class MultiplayerGame : MonoBehaviour
             Spawn(0, p.id, p.cueStart);
             Spawn(8, p.id, p.blackStart);
         }
-        var balls = level.balls;
-        net.Send(-1, Net.Msg(Round, w =>
-        {
-            w.Write(round);
-            w.Write(levelText);
-            WritePlayers(w);
-            w.Write(balls.Count);
-            foreach (var b in balls)
-            {
-                var q = b.transform.position;
-                w.Write((byte)b.number); w.Write((sbyte)b.owner); w.Write(q.x); w.Write(q.y); w.Write(q.z);
-            }
-        }));
+        net.Send(-1, RoundMsg());
         BeginRound();
     }
 
@@ -525,12 +550,16 @@ public partial class MultiplayerGame : MonoBehaviour
         if (net == null) return;
         net.Update();
         if (net == null) return; // a message closed the match
+        if (net.IsHost) CheckAway(); else CheckRejoin();
+        if (net == null || rejoinUntil > 0) return; // closed, or reconnecting (the overlay is up)
         var kb = Keyboard.current;
         if ((playing || building) && Keys.Down(Keys.Act.Menu) && !menuOpen) { Leave(); return; }
         ui.SetTouchHud((playing || building) && !menuOpen, false);
         // Esc = menu (the match goes on underneath); with the right button held it cancels the shot instead (CueController)
-        bool esc = (kb != null && kb.escapeKey.wasPressedThisFrame && ui.escFrame != Time.frameCount) || GameUI.EscTap;
+        // pad: Start = menu, B closes it (in a match B cancels the shot)
+        bool esc = ((kb != null && kb.escapeKey.wasPressedThisFrame || GamepadInput.Start || menuOpen && GamepadInput.Cancel) && ui.escFrame != Time.frameCount) || GameUI.EscTap;
         GameUI.EscTap = false;
+        if (playing && !menuOpen) GamepadInput.Claim();
         if (menuOpen && esc && !ui.OnSettings) CloseMenu();
         else if (!menuOpen && esc && (playing || building) && !(Mouse.current != null && Mouse.current.rightButton.isPressed)) OpenMenu();
 
@@ -562,7 +591,7 @@ public partial class MultiplayerGame : MonoBehaviour
     void HostStep()
     {
         if (pool) { PoolHostStep(); return; }
-        PoolPhysics.Simulate(level, Mathf.Min(Time.deltaTime, 0.05f));
+        HostSimulate();
         foreach (var b in level.balls)
         {
             // the clock stops when the 8 drops into the pocket, not when the balls settle
@@ -611,6 +640,7 @@ public partial class MultiplayerGame : MonoBehaviour
                 w.Write(q.x); w.Write(q.y); w.Write(q.z);
                 w.Write(o.x); w.Write(o.y); w.Write(o.z); w.Write(o.w);
             }
+            WriteSounds(w, heard); // shortcut: unreliable, a lost state loses its sounds (~1 in 100), send them reliable if it's noticed
         }), false);
     }
 
@@ -684,13 +714,14 @@ public partial class MultiplayerGame : MonoBehaviour
             targetPos[i] = pos;
             targetRot[i] = rot;
         }
+        PlaySounds(r);
         if (potted) ShowHud();
     }
 
     void ClientStep()
     {
         PoolPhysics.UpdateMoving(level);
-        PoolPhysics.ShowMoving(level, Time.deltaTime);
+        ClientShowMoving();
         float k = 1 - Mathf.Exp(-25 * Time.deltaTime); // smooth between 20 Hz snapshots
         for (int i = 0; i < level.balls.Count; i++)
         {
@@ -718,7 +749,7 @@ public partial class MultiplayerGame : MonoBehaviour
             foreach (var b in new[] { p.cue, p.black }) if (b) b.gameObject.SetActive(false);
         }
         over = players.Values.Any(p => p.score >= TargetScore);
-        net.Send(-1, Net.Msg(RoundEnd, w => { w.Write(over); WritePlayers(w); }));
+        SendPhase(Net.Msg(RoundEnd, w => { w.Write(over); WritePlayers(w); }));
         ShowRoundEnd();
         if (!over) nextRoundAt = Time.time + NextRoundDelay;
     }
@@ -751,7 +782,7 @@ public partial class MultiplayerGame : MonoBehaviour
     // host -> everyone: the current table, who moves the pocket, who still has a piece to attach
     void SendBuild()
     {
-        net.Send(-1, Net.Msg(Build, w =>
+        SendPhase(Net.Msg(Build, w =>
         {
             w.Write(levelText);
             w.Write(pocketBy);
@@ -794,10 +825,11 @@ public partial class MultiplayerGame : MonoBehaviour
         if (p.piece < 0)
             ui.ShowPiecePicker(Pieces.Select(t => (t.name, t.text)).ToList(), round, i => SendBuildMsg(Pick, w => w.Write(i)));
         else if (!p.placed)
-            ui.ShowBuildHud($"{Pieces[p.piece].name}: attaccalo al tavolo", "Clic = attacca (le sponde vicine si aprono)   ·   R / Q = ruota   ·   Esc = menu",
+            ui.ShowBuildHud($"{Pieces[p.piece].name}: attaccalo al tavolo", GamepadInput.Active ? "[LS] sposta   ·   [A] = attacca (le sponde vicine si aprono)   ·   [LB] / [RB] = ruota   ·   [Y] = salta   ·   Start = menu"
+                    : "Clic = attacca (le sponde vicine si aprono)   ·   R / Q = ruota   ·   Esc = menu",
                 () => SendBuildMsg(Done, _ => { }), () => hoverRot = (hoverRot + 90) % 360);
         else if (pocketBy == me && PiecesDone)
-            ui.ShowBuildHud("Sei arrivato primo: sposta la buca", "Clic su una sponda o sul panno = buca   ·   Esc = menu", null);
+            ui.ShowBuildHud("Sei arrivato primo: sposta la buca", GamepadInput.Active ? "[LS] sposta   ·   [A] su una sponda o sul panno = buca   ·   Start = menu" : "Clic su una sponda o sul panno = buca   ·   Esc = menu", null);
         else ui.ShowBuildHud(PiecesDone ? "Il primo arrivato sta spostando la buca…" : "Aspetto che gli altri attacchino i loro pezzi…", "Esc = menu", null);
     }
 
@@ -853,9 +885,12 @@ public partial class MultiplayerGame : MonoBehaviour
         var mouse = Pointer.current; // mouse or finger
         var kb = Keyboard.current;
         float dist = 0;
-        var ray = mouse != null ? Camera.main.ScreenPointToRay(mouse.position.ReadValue()) : default;
         bool placing = PlacingPocket(p) || (p.piece >= 0 && !p.placed);
-        bool active = placing && mouse != null && new Plane(Vector3.up, 0).Raycast(ray, out dist);
+        var at = placing ? GamepadInput.Point(mouse) : null; // the pad moves its own cursor (left stick)
+        var ray = at != null ? Camera.main.ScreenPointToRay(at.Value) : default;
+        bool active = at != null && new Plane(Vector3.up, 0).Raycast(ray, out dist);
+        if (placing) GamepadInput.Claim();
+        if (p.piece >= 0 && !p.placed && GamepadInput.Down(UnityEngine.InputSystem.LowLevel.GamepadButton.North)) { SendBuildMsg(Done, _ => { }); return; } // Y = skip the piece
         marker.SetActive(active);
         if (!active)
         {
@@ -866,6 +901,8 @@ public partial class MultiplayerGame : MonoBehaviour
         }
         if (kb != null && (kb.rKey.wasPressedThisFrame || kb.qKey.wasPressedThisFrame))
             hoverRot = (hoverRot + (kb.qKey.wasPressedThisFrame || kb.shiftKey.isPressed ? 270 : 90)) % 360;
+        if (GamepadInput.Down(UnityEngine.InputSystem.LowLevel.GamepadButton.RightShoulder)) hoverRot = (hoverRot + 90) % 360; // RB / LB turn
+        if (GamepadInput.Down(UnityEngine.InputSystem.LowLevel.GamepadButton.LeftShoulder)) hoverRot = (hoverRot + 270) % 360;
 
         var cell = LevelBuilder.Level.CellOf(ray.GetPoint(dist));
         bool attaching = p.piece >= 0 && !p.placed;
@@ -889,7 +926,7 @@ public partial class MultiplayerGame : MonoBehaviour
         foreach (var rend in marker.GetComponentsInChildren<Renderer>()) rend.sharedMaterial = tint;
 
         bool overUi = EventSystem.current && EventSystem.current.IsPointerOverGameObject();
-        if (ok && !overUi && Tapped(mouse))
+        if (ok && (GamepadInput.Active ? GamepadInput.Submit : !overUi && Tapped(mouse)))
             SendBuildMsg(PlacingPocket(p) ? PocketMsg : Place, w => { w.Write(cell.x); w.Write(cell.y); w.Write(hoverRot); });
     }
 

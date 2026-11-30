@@ -577,9 +577,65 @@ public partial class GameUI
                 return Mathf.Min(Seg(p, new Vector2(0.3f, 0.7f), new Vector2(0.7f, 0.7f)), Seg(p, new Vector2(0.7f, 0.7f), new Vector2(0.7f, 0.3f))) - W;
             case "minus":
                 return Seg(p, new Vector2(-0.6f, 0), new Vector2(0.6f, 0)) - W * 1.2f;
+            // ---- level editor ----
+            case "build": // a hammer: handle down-left, head up-right across it
+            {
+                var q = Rot(p - new Vector2(0.22f, 0.3f), -45);
+                return Mathf.Min(Seg(p, new Vector2(-0.6f, -0.62f), new Vector2(0.2f, 0.2f)) - W * 1.1f, RoundBox(q, new Vector2(0.17f, 0.44f), 0.06f));
+            }
+            case "edit": // four arrows: move
+            {
+                var a = new Vector2(Mathf.Abs(p.x), Mathf.Abs(p.y));
+                if (a.y > a.x) a = new Vector2(a.y, a.x);
+                return Mathf.Min(Seg(a, Vector2.zero, new Vector2(0.55f, 0)) - W * 0.9f, Tri(a, new Vector2(0.86f, 0), new Vector2(0.5f, 0.26f), new Vector2(0.5f, -0.26f)));
+            }
+            case "erase": // an eraser, its rubber end filled, on a line
+            {
+                var q = Rot(p - new Vector2(0, 0.08f), -40);
+                float body = RoundBox(q, new Vector2(0.62f, 0.28f), 0.08f);
+                return Mathf.Min(Mathf.Min(Mathf.Abs(body) - W * 0.7f, Mathf.Max(body, q.x + 0.05f)), Seg(p, new Vector2(-0.2f, -0.72f), new Vector2(0.7f, -0.72f)) - W * 0.7f);
+            }
+            case "ballX": // a ball and a small cross: erase the balls only
+                return Mathf.Min(Mathf.Abs((p - new Vector2(-0.18f, 0.15f)).magnitude - 0.48f) - W * 0.8f,
+                    Mathf.Min(Seg(p, new Vector2(0.3f, -0.3f), new Vector2(0.72f, -0.72f)), Seg(p, new Vector2(0.3f, -0.72f), new Vector2(0.72f, -0.3f))) - W);
+            case "grid":
+            {
+                float lines = float.MaxValue;
+                foreach (float t in new[] { -0.22f, 0.22f })
+                    lines = Mathf.Min(lines, Mathf.Min(Seg(p, new Vector2(t, -0.66f), new Vector2(t, 0.66f)), Seg(p, new Vector2(-0.66f, t), new Vector2(0.66f, t))));
+                return Mathf.Min(Mathf.Abs(RoundBox(p, new Vector2(0.66f, 0.66f), 0.1f)) - W * 0.7f, lines - W * 0.55f);
+            }
+            case "pick": // a dropper: bulb up-right, tip down-left
+            {
+                var q = Rot(p, -45);
+                return Mathf.Min(Mathf.Min(RoundBox(q - new Vector2(-0.05f, 0), new Vector2(0.38f, 0.13f), 0.1f), (q - new Vector2(0.48f, 0)).magnitude - 0.24f),
+                    Seg(q, new Vector2(-0.4f, 0), new Vector2(-0.88f, 0)) - W * 0.55f);
+            }
+            case "fill": // a tipped bucket and a drop
+            {
+                var q = Rot(p - new Vector2(-0.18f, 0.1f), 25);
+                float pail = Mathf.Max(RoundBox(q, new Vector2(0.42f, 0.42f), 0.08f), Mathf.Abs(q.x) - (0.42f - (0.42f - q.y) * 0.12f));
+                float drop = Mathf.Min((p - new Vector2(0.55f, -0.5f)).magnitude - 0.15f, Tri(p, new Vector2(0.55f, -0.12f), new Vector2(0.42f, -0.46f), new Vector2(0.68f, -0.46f)));
+                return Mathf.Min(Mathf.Abs(pail) - W * 0.75f, drop);
+            }
+            case "rect": // a selection: outline and four square handles
+            {
+                var a = new Vector2(Mathf.Abs(p.x), Mathf.Abs(p.y));
+                return Mathf.Min(Mathf.Abs(RoundBox(p, new Vector2(0.66f, 0.48f), 0.02f)) - W * 0.5f, RoundBox(a - new Vector2(0.66f, 0.48f), new Vector2(0.14f, 0.14f), 0.03f));
+            }
+            case "mirror": // a filled half, its outline mirrored over a line
+            {
+                float l = Tri(p, new Vector2(-0.15f, -0.55f), new Vector2(-0.15f, 0.55f), new Vector2(-0.8f, -0.55f));
+                float r = Tri(new Vector2(-p.x, p.y), new Vector2(-0.15f, -0.55f), new Vector2(-0.15f, 0.55f), new Vector2(-0.8f, -0.55f));
+                return Mathf.Min(Mathf.Min(l, Mathf.Abs(r) - W * 0.5f), Seg(p, new Vector2(0, -0.8f), new Vector2(0, 0.8f)) - W * 0.45f);
+            }
+            case "rotL": // turn left (rotR = turn right)
+                return Mathf.Min(Arc(p, new Vector2(0.1f, -0.1f), 0.55f, -70, 170) - W, Head(p, new Vector2(0.1f, -0.1f), 0.55f, 170));
         }
         return 1;
     }
+
+    static Vector2 Rot(Vector2 p, float deg) => Quaternion.Euler(0, 0, deg) * p;
 
     static Vector2 Polar(float r, float deg) => new Vector2(Mathf.Cos(deg * Mathf.Deg2Rad), Mathf.Sin(deg * Mathf.Deg2Rad)) * r;
 

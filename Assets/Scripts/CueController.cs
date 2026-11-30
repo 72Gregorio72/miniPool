@@ -32,6 +32,9 @@ public class CueController : MonoBehaviour
     float power;
     Vector2 tip; // in ball radii, max 0.5 (beyond that a real cue miscues)
     float elevation; // degrees the butt is raised, 0..PoolPhysics.MaxElevation
+    BallArt.CueSkin stats = BallArt.Cues[0]; // the chosen cue (power, spin, control), read in OnEnable
+    GamepadInput.Trigger trigger; // gamepad: RT = the cue
+    bool padPulling;
 
     const float CueLength = 1.47f * 7, Tilt = 6f;
 
@@ -46,7 +49,8 @@ public class CueController : MonoBehaviour
 
     void OnEnable()
     {
-        if (stick) BallArt.PaintCue(stick.gameObject, BallArt.SelectedCue); // the skin may have changed in the menu
+        stats = BallArt.Cues[BallArt.SelectedCue]; // the skin may have changed in the menu
+        if (stick) BallArt.PaintCue(stick.gameObject, BallArt.SelectedCue);
         Show(true);
     }
 
@@ -90,12 +94,12 @@ public class CueController : MonoBehaviour
         cueLine.enabled = true;
         hitLine.enabled = guideHit;
         // not pulling yet: show a medium shot, so spin and massé curves already read
-        float speed = Mathf.Pow(pulling ? Mathf.Max(power, 0.05f) : 0.6f, 2) * maxSpeed;
-        var key = (dir, speed, tip, elevation, cue.transform.position);
+        var (speed, t) = Shot(pulling ? Mathf.Max(power, 0.05f) : 0.6f);
+        var key = (dir, speed, t, elevation, cue.transform.position);
         if (key == guideKey || Time.unscaledTime - guideAt < 0.1f) return;
         guideKey = key;
         guideAt = Time.unscaledTime;
-        PoolPhysics.Predict(level, cue, dir, speed, tip, elevation, cuePath, hitPath);
+        PoolPhysics.Predict(level, cue, dir, speed, t, elevation, cuePath, hitPath);
         cueLine.positionCount = cuePath.Count;
         cueLine.SetPositions(cuePath.ToArray());
         hitLine.positionCount = hitPath.Count;
@@ -126,12 +130,14 @@ public class CueController : MonoBehaviour
             power = 0;
         }
 
+        if (PadShot()) return;
+
         if (mouse != null)
         {
             if (mouse.rightButton.wasPressedThisFrame) { pulling = true; power = 0; }
             if (pulling)
             {
-                var d = mouse.delta.ReadValue();
+                var d = mouse.delta.ReadValue() / stats.control; // more control = more travel, finer
                 if (mouse.leftButton.isPressed) tip = Vector2.ClampMagnitude(tip + d / tipPixels, 0.5f);
                 else power = Mathf.Clamp01(power - d.y / pullPixels);
             }
@@ -187,16 +193,38 @@ public class CueController : MonoBehaviour
         return false;
     }
 
+    // gamepad: how far RT is pressed = power, let go = shot (GamepadInput.Trigger), B cancels; LT held + left stick moves the
+    // tip spot (the aim stays: OrbitCamera skips the stick while LT is held). true = it fired this frame
+    bool PadShot()
+    {
+        if (Gamepad.current is not { } g) return false;
+        if (GamepadInput.Cancel) trigger.Cancel();
+        if (g.leftTrigger.isPressed) tip = Vector2.ClampMagnitude(tip + g.leftStick.ReadValue() * (0.8f * Time.unscaledDeltaTime / stats.control), 0.5f);
+        float shown = trigger.Pull(g.rightTrigger.ReadValue(), Time.unscaledTime, out float fire);
+        bool was = padPulling;
+        padPulling = trigger.Held;
+        if (padPulling) { pulling = true; power = shown; return false; }
+        if (!was) return false;
+        pulling = false;
+        power = fire;
+        if (fire > 0.01f) { Fire(); return true; }
+        power = 0;
+        return false;
+    }
+
     void Fire()
     {
         Sfx.Play(Sfx.Kind.Cue, power * power); // same curve as the shot speed
-        // squared curve: fine control on soft shots, still a full-power break
-        if (shoot != null) shoot(orbit.AimDirection, power * power * maxSpeed, tip, elevation);
-        else PoolPhysics.Shoot(cue, orbit.AimDirection, power * power * maxSpeed, tip.x, tip.y, elevation);
+        var (speed, t) = Shot(power);
+        if (shoot != null) shoot(orbit.AimDirection, speed, t, elevation);
+        else PoolPhysics.Shoot(cue, orbit.AimDirection, speed, t.x, t.y, elevation);
         power = 0;
         tip = Vector2.zero;
         onShot?.Invoke();
     }
+
+    // squared curve: fine control on soft shots, still a full-power break; the chosen cue's power and spin (BallArt.CueSkin)
+    (float speed, Vector2 tip) Shot(float pull) => (pull * pull * maxSpeed * stats.power, tip * stats.spin);
 
     /// <summary>Level editors: a cue on the cue ball at the level's start aim (made once, posed again on each call). Nothing without a cue ball.</summary>
     public static void AimPreview(LevelBuilder.Level lv, float yaw)

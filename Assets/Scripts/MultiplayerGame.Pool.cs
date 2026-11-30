@@ -39,19 +39,7 @@ public partial class MultiplayerGame
         turn = players.Keys.ElementAt(Random.Range(0, players.Count)); // who breaks
         ballInHand = shotRunning = false;
         isBreak = true;
-        var balls = level.balls;
-        net.Send(-1, Net.Msg(Round, w =>
-        {
-            w.Write(round);
-            w.Write(levelText);
-            WritePlayers(w);
-            w.Write(balls.Count);
-            foreach (var b in balls)
-            {
-                var q = b.transform.position;
-                w.Write((byte)b.number); w.Write((sbyte)b.owner); w.Write(q.x); w.Write(q.y); w.Write(q.z);
-            }
-        }));
+        net.Send(-1, RoundMsg());
         BeginRound();
         ToastAll($"Spacca {Tag(turn)}");
     }
@@ -103,7 +91,7 @@ public partial class MultiplayerGame
 
     void PoolHostStep()
     {
-        PoolPhysics.Simulate(level, Mathf.Min(Time.deltaTime, 0.05f));
+        HostSimulate();
         foreach (var b in level.balls)
         {
             if (!b.gameObject.activeSelf || b.transform.position.y > -0.6f) continue;
@@ -174,11 +162,12 @@ public partial class MultiplayerGame
         var mouse = Pointer.current; // mouse or finger
         bool placing = turn == me && ballInHand;
         if (placing != handView) orbit.Top = orbit.wholeTable = handView = placing; // the whole table from above while placing, back after
-        bool show = placing && mouse != null;
+        var at = placing ? GamepadInput.Point(mouse) : null; // the pad moves its own cursor
+        bool show = at != null;
         Vector3 q = default;
         if (show)
         {
-            var ray = Camera.main.ScreenPointToRay(mouse.position.ReadValue());
+            var ray = Camera.main.ScreenPointToRay(at.Value);
             show = new Plane(Vector3.up, new Vector3(0, Ball.Radius, 0)).Raycast(ray, out float d) && CueSpotOk(q = ray.GetPoint(d));
         }
         if (show && !handGhost)
@@ -195,7 +184,7 @@ public partial class MultiplayerGame
         if (!show) return;
         handGhost.transform.position = q;
         bool overUi = EventSystem.current && EventSystem.current.IsPointerOverGameObject();
-        if (!overUi && Tapped(mouse))
+        if (GamepadInput.Active ? GamepadInput.Submit : !overUi && Tapped(mouse))
         {
             if (net.IsHost) HostPlaceCue(me, q);
             else net.Send(0, Net.Msg(PlaceCue, w => { w.Write(q.x); w.Write(q.z); }));
@@ -207,7 +196,7 @@ public partial class MultiplayerGame
         int Down(int group) => group == 0 ? 0 : 7 - level.balls.Count(b => b.gameObject.activeSelf && Rules.GroupOf(b.number) == group);
         string title = turn == me ? (ballInHand ? "Palla in mano: tocca a te" : "Tocca a te") : $"Tocca a {Tag(turn)}";
         string help = turn == me && ballInHand
-            ? "Punta il mouse sul panno e clic sinistro = posa la bianca   ·   T = vista dall'alto   ·   Esc = menu"
+            ? GamepadInput.Active ? "[LS] sposta la bianca sul panno, [A] = posala   ·   Start = menu" : "Punta il mouse sul panno e clic sinistro = posa la bianca   ·   T = vista dall'alto   ·   Esc = menu"
             : $"Sinistro + mouse = mira   ·   Destro tenuto + mouse indietro = tiro   ·   {(nine ? "colpisci prima la palla più bassa, la 9 vince" : "imbuca il tuo gruppo, poi la nera")}   ·   Esc = menu";
         if (nine)
         {
@@ -222,7 +211,7 @@ public partial class MultiplayerGame
 
     void EndPool(int winner, string why)
     {
-        net.Send(-1, Net.Msg(PoolEnd, w => { w.Write(winner); w.Write(why); }));
+        SendPhase(Net.Msg(PoolEnd, w => { w.Write(winner); w.Write(why); }));
         ShowPoolEnd(winner, why);
     }
 

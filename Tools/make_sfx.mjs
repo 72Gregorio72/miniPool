@@ -35,6 +35,27 @@ const KINDS = {
   Magnet:      [`Steel ball snapping onto a strong magnet, single short 'clack' with a slight metallic hum rise just before, tight, ${HIT}`, 0.5, 0.35, 0.75],
   Button:      [`Single click of a pressed plastic arcade button, short hard 'tk-clk', ${HIT}`, 0.5, 0.15, 0.8],
   Gate:        [`Short heavy mechanical 'chunk-thud' of a small block sliding into place, solid low thunk with a quick grind at the start, clean cutoff, close-miked, ${ONE}`, 0.5, 0.4, 0.75],
+  // newer modules (2026-11-30): same families, real materials named; deaths readable but never gory (relaxed game)
+  Saw:         [v3("Spinning steel circular saw blade nicking a hard phenolic resin billiard ball, a short sharp metallic 'zzing-crack' with a quick grinding rasp",
+                 "", ", slightly lower and heavier", ", slightly brighter and quicker", ONE), 0.5, 0.45, 0.75],
+  WormIn:      [v3("A sand worm bursting up out of dry sand and gulping a billiard ball, a quick gritty 'fshh' of scattering sand then a deep round 'gulp', comical and clean",
+                 "", ", slightly deeper gulp", ", slightly quicker and lighter", ONE), 0.7, 0.55, 0.7],
+  WormOut:     [v3("A billiard ball dropped into a hollow of soft dry sand, a soft sandy 'pfump' with a short gritty scatter of grains",
+                 "", ", slightly heavier", ", slightly lighter"), 0.5, 0.35, 0.75],
+  PenguinTake: [v3("A small penguin snatching a billiard ball with its flippers, a quick soft 'fwap' of flippers slapping a resin ball and a tiny short cheerful penguin squeak",
+                 "", ", slightly lower squeak", ", slightly higher squeak", ONE), 0.5, 0.45, 0.7],
+  PenguinPut:  [v3("A billiard ball set down on packed snow, a soft crunchy 'krmp' of snow under the ball",
+                 "", ", slightly deeper", ", slightly lighter"), 0.5, 0.3, 0.8],
+  Splash:      [v3("A billiard ball plunging into shallow clear water, a short crisp 'plunk-splash' with a few droplets",
+                 "", ", slightly deeper plunk", ", slightly lighter and brighter"), 0.5, 0.45, 0.75],
+  Lava:        [v3("Molten lava swallowing a billiard ball, a quick bubbling pop then a sharp loud steam hiss 'tsssh' that stops short",
+                 "", ", slightly deeper bubble", ", slightly shorter hiss", ONE), 0.7, 0.6, 0.7],
+  SpikesTimed: [v3("Steel spikes snapping up through slots in a metal plate, a short sharp mechanical 'shk-tink' slide",
+                 "", ", slightly lower", ", slightly brighter"), 0.5, 0.25, 0.8],
+  Vortex:      [v3("A billiard ball whirling around a shallow metal funnel, a quick swirling 'whirr' of rolling that rises and falls in pitch, clean cutoff",
+                 "", ", slightly lower", ", slightly quicker", ONE), 0.5, 0.5, 0.7],
+  Wind:        [v3("A billiard ball pushed by a gust from an electric fan, a short airy 'fwoosh' of moving air with a soft flutter of spinning fan blades, clean cutoff",
+                 "", ", slightly deeper", ", slightly lighter and quicker", ONE), 0.5, 0.45, 0.7],
   Click:       [`Single short soft wooden 'tok' like a muted marimba note, clean and warm, UI button click, very short, ${ONE}`, 0.5, 0.1, 0.8],
   // jingles in the music's world (vintage organ, tape wobble): gestures, never note names (the model can't play exact notes);
   // production/audio/jingle-vittoria-sconfitta/sfx-spec.md
@@ -56,8 +77,23 @@ const MUSIC = {
   A: "Hypnotic psychedelic lounge loop, warbly detuned vintage electric organ and a wobbly tape-saturated synth playing a slow dreamy minor melody, groovy funky bass line, laid-back steady drum groove, smoky card table atmosphere, 96 bpm, A minor, lo-fi warm analog sound, relaxing and satisfying, constant energy, seamless loop, instrumental only",
   B: "Woozy retro lounge groove loop, wobbling pitch-bent synth lead and warm electric piano chords, round bouncy bass guitar, soft shuffling drums, mysterious chill card game vibe, 96 bpm, A minor, vintage tape wobble, mellow and hypnotic, seamless loop, instrumental only",
   C: "Dreamy psychedelic jazz-funk loop, detuned warbling organ chords, slow gliding synth melody with heavy vibrato, deep groovy bass, relaxed head-nodding drum beat, cozy smoky lounge, 96 bpm, A minor, lo-fi analog warmth, steady and soothing, seamless loop, instrumental only",
+  // one per world (Sfx.PlayMusic, 2026-11-30): the same world (organ, tape wobble, 96 bpm, A minor), a different room each
+  Menu: "Hypnotic psychedelic lounge loop, soft warm detuned vintage electric organ chords, gentle wobbly tape-saturated synth pad, round mellow bass, light laid-back brushed drums, calm and inviting, 96 bpm, A minor, lo-fi warm analog sound, constant energy, seamless loop, instrumental only",
+  Classic: "Smoky late-night billiard hall lounge loop, warm vintage tonewheel organ with slow rotary swirl, walking upright bass, soft swinging brushed jazz drums, a lazy muted wobbly synth melody, 96 bpm, A minor, lo-fi warm analog tape, constant energy, seamless loop, instrumental only",
+  Lagoon: "Dreamy psychedelic exotica lounge loop, wobbly vintage organ and shimmering vibraphone, soft bongos and congas, clean tremolo surf guitar, warm round bass, tropical lagoon at dusk, 96 bpm, A minor, lo-fi tape warmth, constant energy, seamless loop, instrumental only",
+  Vegas: "Glamorous retro Las Vegas lounge loop at sunset, punchy detuned vintage organ stabs, groovy funky bass line, tight swinging drums with shaker, slinky analog synth lead with vibrato, casino glitz, 96 bpm, A minor, lo-fi warm analog sound, constant energy, seamless loop, instrumental only",
 };
-const MUSIC_DIR = "production/audio/sfx-e-musica/music", MUSIC_TAKES = 2;
+const MUSIC_DIR = "production/audio/sfx-e-musica/music", MUSIC_TAKES = 3;
+// continuous module sounds (node Tools/make_sfx.mjs --loop [Name ...]): short seamless loops, takes in LOOP_DIR, the chosen one
+// copied to Assets/Resources/Audio/Loop/<Name>.wav (Sfx.Hold fades it in and out while a ball is on the module)
+const LOOPS = {
+  Belt: "Small rubber conveyor belt running steadily, a soft even mechanical whirr with a gentle rhythmic rattle of rollers, constant, close-miked, dry, seamless loop",
+  // the first take ("faint hollow icy ring") came out as crackling ice: smooth and even words only
+  Ice: "A hard resin billiard ball gliding fast across polished ice, an even, smooth, airy sliding hiss, soft and continuous, close-miked, dry, seamless loop",
+  Sand: "A billiard ball rolling slowly through fine dry sand, a steady soft gritty crunching rustle, constant, close-miked, dry, seamless loop",
+  Platform: "Small electric motor of a sliding platform, a low steady mechanical hum with a gentle whine, constant, close-miked, dry, seamless loop",
+};
+const LOOP_DIR = "production/audio/sfx-e-musica/loops", LOOP_TAKES = 2, LOOP_SECONDS = 4;
 const VARIANTS = 3, TRIES = 4, RATE = 44100;
 
 const key = process.env.ELEVENLABS_API_KEY ||
@@ -116,21 +152,27 @@ function wav(s, ch = 1) {
   if (ms < 50 || ms > 60 || Math.abs(Math.max(...o.map(Math.abs)) - 0.9) > 0.01) throw new Error(`trim self-check failed: ${ms} ms`);
 }
 
-if (process.argv[2] === "--music") {
-  mkdirSync(MUSIC_DIR, { recursive: true });
-  for (const [name, prompt] of Object.entries(MUSIC))
-    for (let t = 1; t <= MUSIC_TAKES; t++) {
-      writeFileSync(`${MUSIC_DIR}/music-${name}${t}.wav`, wav(await generate(prompt, 30, 0.8, true), 2)); // a loop: never trimmed; music comes back stereo (sfx mono)
-      console.log(`music ${name}${t}`);
+// --music [Name ...] / --loop [Name ...]: loops, never trimmed (music comes back stereo, sfx mono: channels from the length)
+for (const [flag, set, dir, takes, seconds] of [["--music", MUSIC, MUSIC_DIR, MUSIC_TAKES, 30], ["--loop", LOOPS, LOOP_DIR, LOOP_TAKES, LOOP_SECONDS]]) {
+  if (process.argv[2] !== flag) continue;
+  mkdirSync(dir, { recursive: true });
+  for (const name of process.argv.length > 3 ? process.argv.slice(3) : Object.keys(set))
+    for (let t = 1; t <= takes; t++) {
+      const s = await generate(set[name], seconds, 0.8, true), ch = s.length > 1.5 * seconds * RATE ? 2 : 1;
+      writeFileSync(`${dir}/${flag.slice(2)}-${name}${t}.wav`, wav(s, ch));
+      console.log(`${flag.slice(2)} ${name}${t}: ${(s.length / ch / RATE).toFixed(2)} s, ${ch} ch`);
     }
   process.exit(0);
 }
 
-for (const kind of process.argv.length > 2 ? process.argv.slice(2) : Object.keys(KINDS)) {
+// Kind:N = only variant N (to redo one take that failed QC)
+for (const arg of process.argv.length > 2 ? process.argv.slice(2) : Object.keys(KINDS)) {
+  const [kind, only] = arg.split(":");
   const [prompts, seconds, max, influence] = KINDS[kind];
   const dir = `Assets/Resources/Audio/${kind}`;
   mkdirSync(dir, { recursive: true });
   for (let v = 1; v <= VARIANTS; v++) {
+    if (only && v !== +only) continue;
     for (let t = 1; ; t++) {
       const raw = trim(await generate(Array.isArray(prompts) ? prompts[v - 1] : prompts, seconds, influence));
       const len = raw ? raw.length / RATE : Infinity;

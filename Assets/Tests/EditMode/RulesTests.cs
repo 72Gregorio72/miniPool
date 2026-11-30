@@ -16,6 +16,40 @@ public class RulesTests
         Assert.IsFalse(Rules.Crown(1, 0), "no par set");
     }
 
+    [Test] public void Reward_NothingInEasy_BonusesAddUp()
+    {
+        Assert.AreEqual(0, Rules.Reward(Rules.Mode.Easy, true, true, false), "easy earns nothing");
+        Assert.AreEqual(5, Rules.Reward(Rules.Mode.Normal, false, false, false), "replay");
+        Assert.AreEqual(25, Rules.Reward(Rules.Mode.Normal, true, false, false), "first win");
+        Assert.AreEqual(70, Rules.Reward(Rules.Mode.Hard, true, true, true), "first win in hard with the crown");
+    }
+
+    [Test] public void Reward_SecretLevel_PaysTenTimes()
+    {
+        Assert.AreEqual(250, Rules.Reward(Rules.Mode.Normal, true, false, false, secret: true), "first win of a secret");
+        Assert.AreEqual(0, Rules.Reward(Rules.Mode.Easy, true, true, false, secret: true), "easy still earns nothing");
+    }
+
+    [Test] public void SecretOpen_OnlyWithEveryCrown()
+    {
+        Assert.IsTrue(Rules.SecretOpen(15, 15));
+        Assert.IsFalse(Rules.SecretOpen(14, 15), "one crown missing");
+        Assert.IsFalse(Rules.SecretOpen(0, 0), "a world with no levels");
+    }
+
+    [Test] public void Crowns_OnePerCrownedLevel_SecretsIncluded()
+    {
+        var levels = new[] { 1, 2, 3, 2, Worlds.Secret(0) };
+        Assert.AreEqual(3, Rules.Crowns(levels, l => l != 3), "1, 2 and the secret; a level listed twice counts once");
+    }
+
+    [Test] public void Secret_MapsToItsWorld_GoalIsTheEight()
+    {
+        Assert.AreEqual(101, Worlds.Secret(0));
+        Assert.AreEqual((2, 8), (Worlds.WorldOf(Worlds.Secret(2)), Worlds.BallOf(Worlds.Secret(2))));
+        Assert.IsFalse(Worlds.IsSecret(90));
+    }
+
     [Test] public void Unlocked_OnlyAfterThePreviousIsDone()
     {
         var order = new[] { 1, 2, 3, 16 };

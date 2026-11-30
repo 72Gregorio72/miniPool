@@ -1,13 +1,15 @@
 # Session Subagent Cost
 
-**Session:** `5e5ce085-2af7-4a92-8cdc-4b5e42cde910`  
-**Updated:** 20261127_005622
+**Session:** `5fe068fa-33de-4cfb-802a-24d17cdc2687`  
+**Updated:** 20261130_225926
 
-Subagent spawns this session: **7**
+Subagent spawns this session: **15**
 
 | Agent | Spawns |
 |-------|--------|
-| technical-artist | 7 |
+| gameplay-programmer | 9 |
+| network-programmer | 3 |
+| general-purpose | 3 |
 
 Each spawn is a fresh context window that re-reads its own inputs.
 To reduce this: lower `modes.review_mode` (`/settings modes.review_mode=solo`)

@@ -25,6 +25,20 @@ public class LevelDraftTests
         Assert.IsFalse(d.cells.ContainsKey(k));
     }
 
+    [Test] public void BallEraser_RemovesOnlyBalls()
+    {
+        var d = Draft();
+        var k = new Vector2Int(2, 2);
+        d.Apply('I', k, k * LevelBuilder.Sub, null, 0, 0, false, false);
+        d.PlaceObject(k * LevelBuilder.Sub, '*');
+        d.PlaceObject(new Vector2Int(1, 1) * LevelBuilder.Sub, '0');
+        Assert.IsTrue(d.Apply(LevelDraft.BallEraser, k, k * LevelBuilder.Sub, null, 0, 0, false, true));
+        Assert.AreEqual('I', d.cells[k], "the module stays");
+        Assert.AreEqual(1, d.objects.Count, "only the ball on that tile goes");
+        Assert.IsTrue(d.Apply(LevelDraft.BallEraser, k, k * LevelBuilder.Sub, new Vector2Int(1, 1), 0, 0, false, true), "rectangle");
+        Assert.AreEqual(0, d.objects.Count);
+    }
+
     [Test] public void Gates_TakeTheNextColorAndKeepItInTheText()
     {
         var d = Draft();

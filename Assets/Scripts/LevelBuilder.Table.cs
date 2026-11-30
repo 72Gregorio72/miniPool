@@ -120,7 +120,7 @@ public static partial class LevelBuilder
                 var cell = new Vector2Int(x, z);
                 char c = At(t, cell);
                 if (IsVoid(c)) continue;
-                if (c == Ramp) { RampMesh(lv, cell, felt); continue; }
+                if (c == Ramp) { RampMesh(lv, cell, felt); RampWalls(lv, cell); continue; }
                 float y = lv.BaseY(cell);
                 var op = openings.FirstOrDefault(o => o.pk.cell == cell);
                 bool diag = c == DiagRail, halfFelt = c == DiagFelt;
@@ -351,8 +351,27 @@ public static partial class LevelBuilder
         }
     }
 
+    // physics of a ramp's sides and back: a thin wall along the part of each edge where the ramp stands at least half a
+    // floor above its neighbor. A ball down there bounces off it (the low half of a side is a small step: it climbs);
+    // a ball on the ramp is above the wall's top and rolls off freely.
+    static void RampWalls(Level lv, Vector2Int cell)
+    {
+        foreach (var d in Dirs)
+        {
+            if (IsVoid(At(lv.ground, cell + d))) continue;
+            Vector2 dv = d, along = new Vector2(-dv.y, dv.x) * 0.5f, mid = (Vector2)cell + dv * 0.5f;
+            Vector2 a = mid - along, b = mid + along;
+            float na = lv.SurfaceY(cell + d, a), nb = lv.SurfaceY(cell + d, b);
+            float da = lv.SurfaceY(cell, a) - na - FloorStep / 2, db = lv.SurfaceY(cell, b) - nb - FloorStep / 2; // >= 0: wall there
+            if (da < 0 && db < 0) continue;
+            if (da < 0) a = Vector2.Lerp(a, b, da / (da - db));
+            else if (db < 0) b = Vector2.Lerp(a, b, da / (da - db));
+            var pts = Poly.CCW(new List<Vector2> { a, b, b - dv * 0.06f, a - dv * 0.06f }).ToArray();
+            lv.walls.Add(new Wall { pts = pts, bounds = Rect.MinMaxRect(pts.Min(q => q.x), pts.Min(q => q.y), pts.Max(q => q.x), pts.Max(q => q.y)), height = Mathf.Max(na, nb) + FloorStep * 0.4f });
+        }
+    }
+
     // ramp: sloped felt from its floor up one FloorStep toward its angle, with sides down to the table base where needed
-    // shortcut: ramps have no step walls, a ball beside a ramp's low side climbs onto it; add walls if levels need it
     static void RampMesh(Level lv, Vector2Int cell, MeshBuilder felt)
     {
         Vector3 C(float dx, float dz) { var q = new Vector2(cell.x + dx, cell.y + dz); return V(q, lv.SurfaceY(cell, q)); }
