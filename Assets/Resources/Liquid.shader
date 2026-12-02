@@ -1,7 +1,7 @@
 // Stylized water and lava (LevelBuilder.Liquids.cs): unlit, colors from how deep the scene is behind the surface (camera depth
 // texture). Water: turquoise shallow -> blue deep, see-through, white foam where it meets anything (shore, walls, balls) and
 // wavy light lines; lava: orange with slow hot swirls and a bright glowing rim where it meets anything. uv1.x = how deep the
-// liquid is there: the bottom under it is not a shore (else a thin flow would be all foam). Transparent queue: the depth texture
+// liquid is there (uv1.y = 1: a falling sheet): the bottom under it is not a shore (else a thin flow would be all foam). Transparent queue: the depth texture
 // holds the opaque scene without the liquid.
 // shortcut: the patterns drift the same way everywhere, not along each cell's current (per-cell offsets left seams); use a
 // flow map blended across cells if the current must show.
@@ -45,7 +45,7 @@ Shader "MiniPool/Liquid"
             CBUFFER_END
 
             struct Attributes { float4 positionOS : POSITION; float2 depth : TEXCOORD1; };
-            struct Varyings { float4 positionCS : SV_POSITION; float3 positionWS : TEXCOORD0; float depth : TEXCOORD1; float4 screen : TEXCOORD2; };
+            struct Varyings { float4 positionCS : SV_POSITION; float3 positionWS : TEXCOORD0; float2 depth : TEXCOORD1; float4 screen : TEXCOORD2; };
 
             Varyings Vert(Attributes v)
             {
@@ -53,7 +53,7 @@ Shader "MiniPool/Liquid"
                 o.positionWS = TransformObjectToWorld(v.positionOS.xyz);
                 o.positionCS = TransformWorldToHClip(o.positionWS);
                 o.screen = ComputeScreenPos(o.positionCS);
-                o.depth = v.depth.x;
+                o.depth = v.depth;
                 return o;
             }
 
@@ -73,10 +73,11 @@ Shader "MiniPool/Liquid"
                 float self = LinearEyeDepth(i.positionCS.z, _ZBufferParams);
                 float diff = max(scene - self, 0); // how far behind the surface the scene is, along the view ray
                 float t = _Time.y * _Speed;
-                float2 q = i.positionWS.xz * _Scale;
+                // uv1.y = 1 on a falling sheet (a stream pouring into a pocket): the pattern stretched along it and running down
+                float2 q = i.positionWS.xz * _Scale + i.depth.y * float2(0, i.positionWS.y * 4 + _Time.y * lerp(1.5, 0.5, _Lava));
                 // the depth difference the liquid's own bottom gives along this view ray: less than that = something sticks up
                 float3 ray = normalize(i.positionWS - _WorldSpaceCameraPos);
-                float bottom = i.depth / max(-ray.y, 0.05) * dot(ray, -UNITY_MATRIX_V[2].xyz);
+                float bottom = i.depth.x / max(-ray.y, 0.05) * dot(ray, -UNITY_MATRIX_V[2].xyz);
                 float shore = step(diff, bottom - 0.03); // 1 on walls, balls, shores; 0 on the bare bottom
 
                 if (_Lava > 0.5)

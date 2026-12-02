@@ -2,8 +2,11 @@ using System.Collections.Generic;
 using System.Linq;
 using UnityEngine;
 using UnityEngine.InputSystem;
+using UnityEngine.SceneManagement;
 
-// Turn flow + HUD. Creates itself when Play starts, so no scene setup is needed.
+// Turn flow + HUD. Creates itself in every scene loaded, so no scene setup is needed.
+// Scenes (Away): Menu = every menu and the online matches, Level = the game's levels and replays, Editor = "Crea livelli"
+// (list, community, editor, user levels). A scene that isn't in the build list is never loaded: everything stays where it is.
 public partial class GameManager : MonoBehaviour
 {
     enum State { Menu, Aiming, Rolling, GameOver, Multiplayer, Editor }
@@ -48,8 +51,38 @@ public partial class GameManager : MonoBehaviour
     [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
     static void Boot()
     {
+        SceneManager.sceneLoaded -= Spawn;
+        SceneManager.sceneLoaded += Spawn;
+        Spawn(default, default);
+    }
+
+    static void Spawn(Scene _, LoadSceneMode __)
+    {
         if (!FindAnyObjectByType<GameManager>()) new GameObject("Game").AddComponent<GameManager>();
     }
+
+    [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+    static void ClearPending() => pending = null; // statics survive Play without a domain reload
+
+    /// <summary>Scene names (Assets/Scenes, in the build list).</summary>
+    public const string MenuScene = "Menu", LevelScene = "Level", EditorScene = "Editor";
+    static System.Action<GameManager> pending; // what the next scene's GameManager does instead of showing the home
+
+    /// <summary>Runs `then` on the GameManager of `scene`. False = already there, or the scene isn't in the build: the caller
+    /// goes on here. True = that scene is loading and its GameManager will run `then` when it starts.</summary>
+    public static bool Away(string scene, System.Action<GameManager> then)
+    {
+        if (SceneManager.GetActiveScene().name == scene || !Application.CanStreamedLevelBeLoaded(scene)) return false;
+        pending = then;
+        SceneManager.LoadScene(scene);
+        return true;
+    }
+
+    /// <summary>The last game level started (PlayerPrefs): the home shows its world.</summary>
+    public const string LastLevelKey = "MiniPool.lastLevel";
+
+    /// <summary>This scene's UI (for Away callbacks).</summary>
+    public GameUI Ui => ui;
 
     public const string TestLevelKey = "MiniPool.TestLevel"; // set by the level editor's "Prova" button
 
@@ -150,13 +183,20 @@ public partial class GameManager : MonoBehaviour
         editor = gameObject.AddComponent<LevelEditor>();
         editor.game = this;
         editor.ui = ui;
-        ui.onCreate = editor.ShowList;
+        ui.onCommunity = () => editor.ShowCommunity();
+        ui.onCreate = () => { if (!Away(EditorScene, g => g.editor.ShowList())) editor.ShowList(); };
         ui.onReplay = PlayReplay;
         levels = Resources.LoadAll<TextAsset>("Levels")
             .Select(t => t.name.StartsWith("level") && int.TryParse(t.name.Substring(5), out int i) ? i : 0)
             .Where(i => i > 0 && !Worlds.IsSecret(i)).OrderBy(i => i).ToList(); // secret levels: GameUI.BuildWorld
         ui.levels = levels;
-        if (test > 0) StartLevel(test);
+        if (pending is { } then)
+        {
+            pending = null;
+            SetState(State.Menu);
+            then(this);
+        }
+        else if (test > 0) StartLevel(test);
         else { SetState(State.Menu); ui.ShowHome(); }
     }
 
@@ -189,7 +229,14 @@ public partial class GameManager : MonoBehaviour
         LevelBuilder.SetTheme(Worlds.Themes[tableTheme]); // the table's colors (skin page: the online table skin)
         level = LevelBuilder.Build(text, "MenuTable");
         ApplyWorld(world);
-        LevelBuilder.Room(level); // the world's room around the table (home: world 1's)
+        // the world's room around the table: the menu prefab's, placed by hand, in this world's colors (else generated)
+        if (FindAnyObjectByType<MenuView>() is { room: { } room } v)
+        {
+            room.gameObject.SetActive(true); // LevelBuilder.Room hides it in the levels
+            LevelBuilder.PaintRoom(room);
+            LevelBuilder.PaintRoom(LevelBuilder.RoomShell(level.bounds.center, v.roomSize, level.root)); // floor, ceiling, walls of the chosen size
+        }
+        else LevelBuilder.Room(level);
         MenuCamera();
         return level;
     }
@@ -219,6 +266,8 @@ public partial class GameManager : MonoBehaviour
     // fresh start of a level (from the menu or "next"); Load alone is a restart that counts as a new attempt
     void StartLevel(int index)
     {
+        if (customText == null) PlayerPrefs.SetInt(LastLevelKey, index); // the menu's room is this level's world
+        if (customText == null && Away(LevelScene, g => g.StartLevel(index))) return; // user levels play in the editor's scene
         run.attempts = 0;
         levelStart = Time.time;
         StopReplay();
@@ -414,7 +463,7 @@ public partial class GameManager : MonoBehaviour
         if (focus && focus.gameObject.activeSelf && cueCtl.orbit)
         {
             var p = focus.transform.position;
-            cueCtl.orbit.follow = new Vector3(p.x, Mathf.Max(p.y, Ball.Radius), p.z);
+            cueCtl.orbit.follow = new Vector3(p.x, Mathf.Max(p.y, level.floor * LevelBuilder.FloorStep + Ball.Radius), p.z);
         }
         if (state != State.Rolling) return false;
 
@@ -425,7 +474,7 @@ public partial class GameManager : MonoBehaviour
 
         foreach (var b in level.balls)
         {
-            if (!b.gameObject.activeSelf || b.transform.position.y > -0.6f) continue;
+            if (!b.gameObject.activeSelf || b.transform.position.y > level.floor * LevelBuilder.FloorStep - 0.6f) continue; // under the lowest floor
             if (b.pocket != null) potted.Add(b.number);
             else lost.Add(b.number);
             b.gameObject.SetActive(false);

@@ -21,6 +21,7 @@ public partial class GameManager
 
     void PlayReplay(Replay r)
     {
+        if (Away(LevelScene, g => g.PlayReplay(r))) return;
         customText = null;
         rec = null;
         replay = r;

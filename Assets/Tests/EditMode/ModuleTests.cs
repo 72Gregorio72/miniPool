@@ -292,6 +292,29 @@ public class ModuleTests
         Assert.AreEqual(2 * Step, lv.LiquidAt(new Vector3(3, Step, 0)).top, 1e-3f, "under the top surface");
     }
 
+    [Test] public void LiquidPocket_FillsTheHoleAndStillPots([Values(';', '$')] char c)
+    {
+        Lane($"#0.....{c}", "sotto 7 1 O\n"); // a side pocket at the lane's end, full of it
+        Assert.AreEqual(1, lv.pockets.Count, "still a pocket");
+        Assert.AreEqual(1, lv.liquids.Count, "it doesn't spread");
+        Assert.Less(lv.liquids[new Vector2Int(7, 1)][0].top, 0, "under the felt");
+        var b = lv.balls[0];
+        PoolPhysics.Shoot(b, Vector3.right, 4, 0, 0);
+        PoolPhysics.Simulate(lv, 3f);
+        Assert.IsTrue(b.falling);
+        Assert.IsNotNull(b.pocket, "potted, not killed");
+    }
+
+    [Test] public void LiquidPocket_StreamBesideItFlowsIn()
+    {
+        Lane("#;.....;", "sotto 7 1 O\n"); // the stream's last tile (6, 1) is right in front of the pocket
+        Assert.Greater(lv.liquids[new Vector2Int(6, 1)][0].flow.x, 0, "it pours into the pocket");
+        Assert.IsNotNull(lv.root.Find("Water"), "surface + waterfall built");
+        Build(";####\n#;..#\n#####\n---\nsotto 0 2 O\n"); // a corner pocket, the stream on its felt diagonal
+        Assert.AreEqual(1, lv.pockets.Count);
+        Assert.IsNotNull(lv.root.Find("Water"));
+    }
+
     [Test] public void Water_SpreadsAndCarriesTheBall()
     {
         Lane("#;.........#", "0 9 3\n"); // ball on (3, 1), in the stream

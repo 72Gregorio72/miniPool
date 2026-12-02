@@ -7,8 +7,8 @@ using UnityEngine.UI;
 // menu canvas becomes 1080 wide and its texts / buttons move to a layout made for it (the prefab keeps the landscape one).
 public partial class GameUI
 {
-    // the table turns upright with the phone (the cue rack page is a close-up of the rack, the skins table is already upright)
-    bool Rolled => Portrait && screen is not (Page.Skins or Page.Cues);
+    // the table turns upright with the phone on the pages that look straight down on it (the others are views of the room)
+    bool Rolled => Portrait && screen is Page.Levels or Page.Worlds;
     // the menu canvas uses the upright layout
     bool Upright => Portrait && screen != Page.Cues;
 
@@ -22,14 +22,10 @@ public partial class GameUI
     public static float FitFov(float height, float halfW, float halfH, float aspect) =>
         Mathf.Max(2 * Mathf.Atan(halfH / height) * Mathf.Rad2Deg, Camera.HorizontalToVerticalFieldOfView(2 * Mathf.Atan(halfW / height) * Mathf.Rad2Deg, aspect));
 
-    // upright skins page: the table (19 x 11 with its rails) fills 90% of the width or 70% of the height, room for title and buttons
-    const float SkinHalfW = 5.5f / 0.9f, SkinHalfH = 9.5f / 0.7f;
-
     // the camera pose for a page that shows the table from `from`
     (Quaternion rot, float fov) MenuPose(Camera from, float aspect)
     {
         var rot = from.transform.rotation;
-        if (Portrait && screen == Page.Skins) return (rot, FitFov(from.transform.position.y, SkinHalfW, SkinHalfH, aspect));
         return Rolled ? (Roll * rot, RolledFov(from.fieldOfView, aspect)) : (rot, MenuFov(from.fieldOfView, aspect));
     }
 
@@ -40,7 +36,7 @@ public partial class GameUI
     Vector3 SlotPos(int b)
     {
         var slot = view.levelSlots[b - 1].position;
-        if (!Portrait) return slot;
+        if (!Portrait) return tableSlots.TryGetValue(b, out var own) ? new Vector3(own.x, slot.y, own.z) : slot;
         int row = (b - 1) / 3, col = (b - 1) % 3;
         if (row % 2 == 1) col = 2 - col;
         return new Vector3(9 + (2 - row) * 2.6f - 0.6f, slot.y, 5 + (1 - col) * 2.4f); // screen right = world -z

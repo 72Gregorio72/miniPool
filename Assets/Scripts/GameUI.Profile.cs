@@ -59,6 +59,14 @@ public partial class GameUI
     void ShowProfile(Profile.View v, string user, Action back)
     {
         Hide();
+        if (view && OnSurface(view.posterScreen)) // the champion poster on the wall
+        {
+            corner = sharp;
+            screen = Page.Profile;
+            profileBack = back;
+            Poster(v, user, back);
+            return;
+        }
         corner = sharp;
         screen = Page.Profile;
         profileBack = back;

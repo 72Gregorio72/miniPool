@@ -17,17 +17,16 @@ public partial class GameUI
         Btn(Corner(root, new Vector2(1, 1)), "Replay", Glass, White, new Vector2(-170, -80), new Vector2(220, 70), ShowReplays, round);
 
     // under the results card: one click saves, then it says so
-    void SaveReplayButton(Transform card, float h)
+    void SaveReplayButton(Button b)
     {
-        if (saveReplay == null) return;
-        Button b = null;
-        b = Btn(card, "Salva replay", Cream, Ink, new Vector2(0, -h / 2 - 50), new Vector2(320, 64), () =>
+        b.gameObject.SetActive(saveReplay != null);
+        if (saveReplay != null) Click(b, () =>
         {
             if (!b.interactable) return;
             bool ok = saveReplay();
             b.interactable = false;
             b.GetComponentInChildren<Text>().text = Lang.T(ok ? "Replay salvato" : "Replay non salvato");
-        }, round);
+        });
     }
 
     // the saved replays, newest first: play or delete; back to the level select

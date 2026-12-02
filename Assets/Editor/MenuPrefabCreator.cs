@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using System.IO;
 using UnityEditor;
 using UnityEngine;
@@ -33,8 +34,13 @@ static class MenuPrefabCreator
         Create();
     }
 
-    const int Version = 4; // 2: popup = only the preview, world select panel; 3: UI glued to the table, fewer texts;
-    // 4: world cards with preview / dots / highlight, skin page on the upright table
+    const int Version = 12; // 2: popup = only the preview, world select panel; 3: UI glued to the table, fewer texts;
+    // 4: world cards with preview / dots / highlight, skin page on the upright table; 5: the room is the menu (home camera
+    // from 3/4, skin tray on a side table); 6: home camera higher and farther, the whole table right of the items; 7: square ball tray; 8: the room
+    // as objects in the prefab (placed by hand); 9: room size in MenuView (walls generated), lounge corner right of the
+    // cue rack: the skin tray on a low table between two armchairs; 11: the champion poster (profile), the PC desk
+    // (multiplayer, friends, community) and the door of "Crea livelli"; 12: the doorway clear (dark box over the chair rail,
+    // no painting in front)
 
     static void LoadAssets()
     {
@@ -79,6 +85,11 @@ static class MenuPrefabCreator
                 if (v.worldCard) CardDetails(v.worldCard);
                 if (!v.skins && v.canvas) BuildSkins(v, (RectTransform)v.canvas.transform);
             }
+            if (v.layoutVersion < 6) RoomViews(v);
+            else if (v.layoutVersion < 7) v.skinColumns = 0;
+            if (v.layoutVersion < 10) BakeRoom(v);
+            else if (v.layoutVersion < 11 && v.room) { RoomExtras(v, v.room); SaveRoomAssets(v.room, false); }
+            else if (v.layoutVersion < 12 && v.room) ClearDoorway(v.room);
             v.layoutVersion = Version;
             PrefabUtility.SaveAsPrefabAsset(root, Path);
             Debug.Log($"MiniPool: {Path} aggiornato alla versione {Version}");
@@ -184,6 +195,265 @@ static class MenuPrefabCreator
         v.tableSkinButton = Btn(v.skins, "Skin tavolo", Glass, rounded, new Vector2(380, -250), new Vector2(300, 70), 30, Color.white, TextAnchor.MiddleCenter, center);
         v.skinBackButton = Btn(v.skins, "Indietro", Glass, rounded, new Vector2(380, -340), new Vector2(300, 70), 30, Color.white, TextAnchor.MiddleCenter, center);
         v.skins.gameObject.SetActive(false);
+    }
+
+    // v5, the room is the menu: the home camera sees the table from 3/4 (from the near long side, the table right of the
+    // home items), the skin table stands by the -x wall (its tray's rows toward the wall) and the skin camera looks at it
+    // from the room, the tray left of the name and buttons
+    static void RoomViews(MenuView v)
+    {
+        v.homeView = Cam(v, v.homeView, "HomeCamera", new Vector3(-7, 15, -15), new Vector3(4, -2, 6), 45);
+        if (!v.skinSpot)
+        {
+            v.skinSpot = new GameObject("SkinSpot").transform;
+            v.skinSpot.SetParent(v.transform);
+        }
+        v.skinSpot.SetPositionAndRotation(new Vector3(-8, -0.6f, 5), Quaternion.Euler(0, -90, 0));
+        v.skinView = Cam(v, v.skinView, "SkinCamera", new Vector3(-2.5f, 4.4f, 6.8f), new Vector3(-8, -0.6f, 6.8f), 50);
+        (v.skinColumns, v.skinSpacing, v.skinBallScale) = (0, new Vector2(0.75f, 0.75f), 1);
+    }
+
+    const string RoomAssets = "Assets/Resources/Menu/RoomAssets.asset";
+
+    // v8: the room LevelBuilder.Room builds around the menu table, copied into the prefab as objects to place by hand
+    // (RoomPart keeps each piece's color role: the game repaints it per world). Meshes and materials made in code are
+    // saved in RoomAssets.asset, or the prefab would lose them
+    static void BakeRoom(MenuView v)
+    {
+        if (v.room) Object.DestroyImmediate(v.room.gameObject);
+        LevelBuilder.SetTheme(Worlds.ThemeOf(0));
+        var lv = LevelBuilder.Build(Resources.Load<TextAsset>("PoolTable").text.Split("---")[0], "RoomBake");
+        var room = new GameObject("Room").transform;
+        room.SetParent(v.transform, false);
+        var table = lv.bounds;
+        LevelBuilder.RoomFurniture(table, table.center, v.roomSize, room);
+        Lounge(v, room, table.center);
+        RoomExtras(v, room);
+        LevelBuilder.PaintRoom(room);
+        Object.DestroyImmediate(lv.root.gameObject);
+        v.room = room;
+        SaveRoomAssets(room, true);
+    }
+
+    // meshes and materials made in code become sub-assets of RoomAssets.asset (fresh = the old ones go first)
+    static void SaveRoomAssets(Transform room, bool fresh)
+    {
+        var made = new List<Object>();
+        foreach (var f in room.GetComponentsInChildren<MeshFilter>(true))
+            if (f.sharedMesh && !AssetDatabase.Contains(f.sharedMesh) && !made.Contains(f.sharedMesh)) made.Add(f.sharedMesh);
+        foreach (var r in room.GetComponentsInChildren<Renderer>(true))
+            foreach (var m in r.sharedMaterials)
+                if (m && !AssetDatabase.Contains(m) && !made.Contains(m)) made.Add(m);
+        var main = AssetDatabase.LoadMainAssetAtPath(RoomAssets);
+        if (!main)
+        {
+            main = new Mesh { name = "RoomAssets" }; // just the container
+            AssetDatabase.CreateAsset(main, RoomAssets);
+        }
+        if (fresh)
+            foreach (var old in AssetDatabase.LoadAllAssetsAtPath(RoomAssets))
+                if (old != main) { AssetDatabase.RemoveObjectFromAsset(old); Object.DestroyImmediate(old, true); }
+        foreach (var o in made) AssetDatabase.AddObjectToAsset(o, RoomAssets);
+        AssetDatabase.SaveAssets();
+    }
+
+    // the lounge corner on the cue rack's wall (+x), right of the rack seen from the room: the skin tray's low table
+    // (MenuView.skinSpot, rows toward the wall) between two armchairs against the wall facing it; the skin camera looks
+    // at the tray from the room, the tray left of the texts
+    static void Lounge(MenuView v, Transform room, Vector3 center)
+    {
+        const float tableH = 3.2f, half = 3.5f, chair = 6.3f; // 45 cm table, 1 m top (7 units = 1 m), 90 cm armchairs
+        float wallX = center.x + v.roomSize.x / 2;
+        var spot = new Vector3(wallX - half - 2.5f, -LevelBuilder.TableHeight + tableH, (center.z - LevelBuilder.RackHalf + center.z - v.roomSize.z / 2) / 2); // halfway between the rack and the corner
+        if (!v.skinSpot)
+        {
+            v.skinSpot = new GameObject("SkinSpot").transform;
+            v.skinSpot.SetParent(v.transform);
+        }
+        v.skinSpot.SetPositionAndRotation(spot, Quaternion.Euler(0, 90, 0));
+        foreach (int side in new[] { 1, -1 })
+        {
+            var at = new Vector3(spot.x + 0.5f, -LevelBuilder.TableHeight + 3, spot.z + side * (half + 0.5f + chair / 2));
+            LevelBuilder.Visual("Armchair", PrimitiveType.Cube, at, new Vector3(chair, 6, chair), Quaternion.LookRotation(Vector3.back * side), new Color(0.35f, 0.1f, 0.08f), room);
+        }
+        var look = spot + Vector3.back * 1.8f;
+        v.skinView = Cam(v, v.skinView, "SkinCamera", look + new Vector3(-6, 6, 0), look, 50);
+    }
+
+    const float M = 7; // units per meter
+
+    // v11: the champion poster on the far wall (+z), the PC desk against the -x wall, the door of "Crea livelli" in the far
+    // corner (+z, -x). Each a room object to move by hand; the poster and the monitor carry a world-space canvas (the pages
+    // are drawn in its "Screen"), the door its hinge
+    static void RoomExtras(MenuView v, Transform room)
+    {
+        var c = new Vector3(9, 0, 5); // the menu table's center (PoolTable)
+        float floor = -LevelBuilder.TableHeight, x0 = c.x - v.roomSize.x / 2, z1 = c.z + v.roomSize.z / 2;
+        Transform Obj(string name, Vector3 pos, Quaternion rot)
+        {
+            var t = new GameObject(name).transform;
+            t.SetParent(room, false);
+            t.SetPositionAndRotation(pos, rot);
+            return t;
+        }
+        GameObject Part(Transform parent, string model, Vector3 local, Vector3 size, Color color, Quaternion? rot = null) =>
+            LevelBuilder.Visual(model, PrimitiveType.Cube, parent.TransformPoint(local), size, parent.rotation * (rot ?? Quaternion.identity), color, parent);
+
+        // poster: frame (inner 2:3 = 0.769 x 0.833 of the model), the canvas in it facing the room
+        var toRoom = Quaternion.LookRotation(Vector3.back); // on the +z wall, its front toward the room
+        var poster = Obj("Poster", new Vector3(c.x, floor + 12.5f, z1), toRoom);
+        float pw = 6, ph = 9;
+        Part(poster, "PosterFrame", new Vector3(0, 0, 0.3f), new Vector3(pw / 0.7692f, ph / 0.8333f, 0.6f), new Color(0.85f, 0.65f, 0.25f));
+        v.posterScreen = RoomCanvas(poster, "PosterCanvas", new Vector3(0, 0, 0.12f), new Vector2(1080, 1620), pw, new Color(0.16f, 0.05f, 0.06f), false);
+
+        // PC corner: desk against the -x wall (its sitting side toward the room), the computer on it, the chair in front
+        var toRoomX = Quaternion.LookRotation(Vector3.right);
+        var desk = Obj("PcDesk", new Vector3(x0 + 0.35f + 0.71f * M / 2, floor, c.z), toRoomX);
+        Part(desk, "Desk", new Vector3(0, 0.762f * M / 2, 0), new Vector3(1.4f, 0.762f, 0.71f) * M, new Color(0.22f, 0.12f, 0.06f));
+        var pc = new GameObject("Computer").transform;
+        pc.SetParent(desk, false);
+        pc.localPosition = new Vector3(0, 0.762f * M, -0.6f);
+        var pcSize = new Vector3(0.64f, 0.5497f, 0.495f) * M; // bounds of Computer.fbx; screen at 0.5, 0.6367 (up), 0.4081 (toward the room) of them
+        Part(pc, "Computer", new Vector3(0, pcSize.y / 2, 0), pcSize, new Color(0.85f, 0.82f, 0.72f));
+        var screenAt = new Vector3(0, 0.6367f * pcSize.y, (0.4081f - 0.5f) * pcSize.z + 0.03f);
+        v.pcScreen = RoomCanvas(pc, "PcCanvas", screenAt, new Vector2(1920, 1080), 0.8594f * pcSize.x, new Color(0.08f, 0.12f, 0.2f), true);
+        v.pcTabs = PcBar((RectTransform)v.pcScreen.parent);
+        Part(desk, "DeskChair", new Vector3(0, 0.78f * M / 2, 4.2f), new Vector3(0.58f, 0.78f, 0.56f) * M, new Color(0.45f, 0.16f, 0.08f), Quaternion.Euler(0, 180, 0));
+
+        // door in the far corner: frame (opening 0.95 x 2.15 m), a black opening, the leaf on its hinge
+        var door = Obj("Door", new Vector3(x0 + 4.5f + 0.65f * M, floor, z1), toRoom);
+        Part(door, "DoorFrame", new Vector3(0, 2.37f * M / 2, 0.19f * M / 2), new Vector3(1.3f, 2.37f, 0.19f) * M, new Color(0.22f, 0.12f, 0.06f));
+        Part(door, "DoorDark", new Vector3(0, 2.15f * M / 2, 0.16f), new Vector3(0.95f * M, 2.15f * M, 0.28f), new Color(0.01f, 0.01f, 0.01f)); // over the chair rail
+        var hinge = new GameObject("DoorHinge").transform;
+        hinge.SetParent(door, false);
+        hinge.localPosition = new Vector3(-0.475f * M, 0, 0.07f * M);
+        Part(hinge, "DoorLeaf", new Vector3(0.95f * M / 2, 2.15f * M / 2, 0), new Vector3(0.95f, 2.15f, 0.22f) * M, new Color(0.22f, 0.12f, 0.06f));
+        v.doorHinge = hinge;
+        ClearDoorway(room);
+    }
+
+    // the opening of the door is dark: its box comes out past the chair rail, and paintings in front of the door go
+    static void ClearDoorway(Transform room)
+    {
+        var door = room.Find("Door");
+        if (!door) return;
+        if (door.Find("DoorDark") is { } dark)
+        {
+            dark.localPosition = new Vector3(0, 2.15f * M / 2, 0.16f);
+            dark.localScale = new Vector3(dark.localScale.x, dark.localScale.y, 0.28f);
+        }
+        var b = Bounds(door);
+        b.Expand(0.6f);
+        for (int i = room.childCount - 1; i >= 0; i--)
+            if (room.GetChild(i).name.StartsWith("Painting") && Bounds(room.GetChild(i)).Intersects(b)) Object.DestroyImmediate(room.GetChild(i).gameObject);
+    }
+
+    static Bounds Bounds(Transform t)
+    {
+        var rs = t.GetComponentsInChildren<Renderer>();
+        if (rs.Length == 0) return new Bounds(t.position, Vector3.zero);
+        var b = rs[0].bounds;
+        foreach (var r in rs) b.Encapsulate(r.bounds);
+        return b;
+    }
+
+    // a world-space canvas `width` units wide on `parent` at `local`, facing the room (the parent's +z); returns its "Screen":
+    // where the pages go (on the PC: under the tab bar, scaled so the 1920 x 1080 pages fit)
+    static RectTransform RoomCanvas(Transform parent, string name, Vector3 local, Vector2 size, float width, Color back, bool bar)
+    {
+        var go = new GameObject(name, typeof(RectTransform), typeof(Canvas), typeof(GraphicRaycaster));
+        var rt = (RectTransform)go.transform;
+        rt.SetParent(parent, false);
+        go.GetComponent<Canvas>().renderMode = RenderMode.WorldSpace;
+        rt.sizeDelta = size;
+        rt.localPosition = local;
+        rt.localRotation = Quaternion.Euler(0, 180, 0); // its forward into the wall: seen from the room
+        rt.localScale = Vector3.one * width / size.x;
+        var bg = new GameObject("Back", typeof(RectTransform), typeof(Image));
+        Stretch((RectTransform)bg.transform, rt);
+        bg.GetComponent<Image>().color = back;
+        var screen = new GameObject("Screen", typeof(RectTransform)).GetComponent<RectTransform>();
+        screen.SetParent(rt, false);
+        if (!bar) { Stretch(screen, rt); return screen; }
+        const float barH = 100, k = 0.9f; // pages are made for 1080 high: scaled to the room under the bar
+        screen.anchorMin = screen.anchorMax = new Vector2(0.5f, 0.5f);
+        screen.sizeDelta = new Vector2(size.x / k, (size.y - barH) / k);
+        screen.localScale = Vector3.one * k;
+        screen.anchoredPosition = new Vector2(0, -barH / 2);
+        return screen;
+    }
+
+    static void Stretch(RectTransform t, RectTransform parent)
+    {
+        t.SetParent(parent, false);
+        t.anchorMin = Vector2.zero;
+        t.anchorMax = Vector2.one;
+        t.offsetMin = t.offsetMax = Vector2.zero;
+    }
+
+    // the PC's tab bar at the top of its canvas: MiniPool Social + Gioca, Amici, Online, Community, Esci
+    static Button[] PcBar(RectTransform canvas)
+    {
+        var bar = new GameObject("TabBar", typeof(RectTransform), typeof(Image)).GetComponent<RectTransform>();
+        bar.SetParent(canvas, false);
+        bar.anchorMin = new Vector2(0, 1);
+        bar.anchorMax = Vector2.one;
+        bar.pivot = new Vector2(0.5f, 1);
+        bar.sizeDelta = new Vector2(0, 100);
+        bar.GetComponent<Image>().color = new Color(0.04f, 0.06f, 0.1f);
+        var logo = BarText(bar, "MiniPool Social", 46, Color.white, title);
+        logo.alignment = TextAnchor.MiddleLeft;
+        Place((RectTransform)logo.transform, new Vector2(40, 0), new Vector2(500, 100), new Vector2(0, 0.5f));
+        string[] tabs = { "Gioca", "Amici", "Online", "Community", "Esci" };
+        var buttons = new Button[tabs.Length];
+        for (int i = 0; i < tabs.Length; i++)
+        {
+            var b = new GameObject(tabs[i], typeof(RectTransform), typeof(Image), typeof(Button));
+            var rt = (RectTransform)b.transform;
+            rt.SetParent(bar, false);
+            Place(rt, new Vector2(-40 - (tabs.Length - 1 - i) * 250, 0), new Vector2(230, 70), new Vector2(1, 0.5f));
+            b.GetComponent<Image>().color = new Color(1, 1, 1, 0.12f);
+            var t = BarText(rt, tabs[i], 32, Color.white, body);
+            Place((RectTransform)t.transform, Vector2.zero, new Vector2(230, 70), new Vector2(0.5f, 0.5f));
+            buttons[i] = b.GetComponent<Button>();
+        }
+        return buttons;
+    }
+
+    // anchored at `anchor` of the parent, pivot on the same point
+    static void Place(RectTransform t, Vector2 pos, Vector2 size, Vector2 anchor)
+    {
+        t.anchorMin = t.anchorMax = t.pivot = anchor;
+        t.anchoredPosition = pos;
+        t.sizeDelta = size;
+    }
+
+    static Text BarText(Transform parent, string s, int size, Color c, Font font)
+    {
+        var t = new GameObject("Text", typeof(RectTransform), typeof(Text)).GetComponent<Text>();
+        t.transform.SetParent(parent, false);
+        t.text = s;
+        t.fontSize = size;
+        t.color = c;
+        t.font = font;
+        t.alignment = TextAnchor.MiddleCenter;
+        t.raycastTarget = false;
+        return t;
+    }
+
+    // a pose for the menu camera (made if missing): off, MenuView turns it on while its panel is being edited
+    static Camera Cam(MenuView v, Camera c, string name, Vector3 pos, Vector3 lookAt, float fov)
+    {
+        if (!c) c = new GameObject(name).AddComponent<Camera>();
+        c.transform.SetParent(v.transform);
+        c.transform.SetPositionAndRotation(pos, Quaternion.LookRotation(lookAt - pos));
+        c.fieldOfView = fov;
+        c.nearClipPlane = 0.05f;
+        c.depth = 10;
+        c.clearFlags = CameraClearFlags.SolidColor;
+        c.backgroundColor = Worlds.ThemeOf(0).sky;
+        c.enabled = false;
+        return c;
     }
 
     // the level preview fills the card (10 units of border), at full brightness
@@ -326,6 +596,8 @@ static class MenuPrefabCreator
         BuildWorlds(v, canvas);
         GlueToTable(v);
         BuildSkins(v, canvas);
+        RoomViews(v);
+        BakeRoom(v);
         v.layoutVersion = Version;
         PrefabUtility.SaveAsPrefabAsset(root, Path);
         Object.DestroyImmediate(root);

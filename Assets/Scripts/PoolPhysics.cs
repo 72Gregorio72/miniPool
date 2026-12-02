@@ -245,10 +245,28 @@ public static class PoolPhysics
 
     static bool Resting(Ball b) => !b.IsMoving && !b.falling && !b.airborne;
 
-    static void Potted(Ball b, Vector3 p)
+    static void Potted(LevelBuilder.Level main, Ball b, Vector3 p)
     {
-        Sfx.Play(Sfx.Kind.Pocket, 0.5f + b.v.magnitude / 10);
-        Juice.Pot(p, b.number);
+        // a pocket full of water / lava: a splash or a puff of steam instead of the plain drop (still potted)
+        var liq = main.liquids.TryGetValue(b.pocket.cell, out var list) ? list.Find(l => l.pocket == b.pocket) : null;
+        if (liq == null)
+        {
+            Sfx.Play(Sfx.Kind.Pocket, 0.5f + b.v.magnitude / 10);
+            Juice.Pot(p, b.number);
+            return;
+        }
+        var at = new Vector3(p.x, liq.top, p.z);
+        if (liq.c == LevelBuilder.Lava)
+        {
+            Sfx.Play(Sfx.Kind.Lava, 0.9f);
+            Juice.Puff(at, Vector3.up);
+            Juice.Splash(at, new Color(1f, 0.9f, 0.5f), new Color(1f, 0.45f, 0.08f), 0.5f + b.v.magnitude / 4);
+        }
+        else
+        {
+            Sfx.Play(Sfx.Kind.Splash, 0.5f + b.v.magnitude / 8);
+            Juice.Splash(at, Color.white, new Color(0.55f, 0.9f, 0.95f), 0.5f + b.v.magnitude / 4);
+        }
     }
 
     // predict: resting balls are skipped until something hits them (the aim guide re-runs this 20 times a second)
@@ -315,7 +333,7 @@ public static class PoolPhysics
                     // e.g. a platform not quite at the end of its run
                     if (b.pocket == null) b.airborne = true;
                     else b.falling = true;
-                    if (!predict && b.pocket != null) Potted(b, p);
+                    if (!predict && b.pocket != null) Potted(top, b, p);
                     b.v.y = launch;
                 }
                 else if (ground.Value < p.y - R - 0.05f || launch > 0) // rolled off a step down / off a ramp's top fast: flies
@@ -345,12 +363,12 @@ public static class PoolPhysics
                     if (!predict) Sfx.Play(Sfx.Kind.Land, -b.v.y / 8);
                     b.v.y = 0;
                 }
-                else if (ground == null && p.y <= R - 0.03f) // just below the floor-0 felt (~0.03 s off an edge): a 1-tile gap needs > 30 u/s
+                else if (ground == null && p.y <= lv.main.floor * LevelBuilder.FloorStep + R - 0.03f) // just below the lowest floor's felt (~0.03 s off an edge): a 1-tile gap needs > 30 u/s
                 {
                     b.airborne = false;
                     b.falling = true;
                     b.pocket = lv.PocketAt(p);
-                    if (!predict && b.pocket != null) Potted(b, p);
+                    if (!predict && b.pocket != null) Potted(top, b, p);
                 }
             }
 
@@ -598,6 +616,10 @@ public static class PoolPhysics
         if (manhole && boost == Vector3.zero && b.boostArmed && Vector3.Dot(new Vector3(p.x - c.x, 0, p.z - c.y), h) >= 0)
         {
             b.boostArmed = false;
+            var center = new Vector3(c.x, p.y, c.y);
+            foreach (var o in lv.main.balls) // one ball at a time: already holding one, this one just rolls over
+                if (o != b && o.gameObject.activeSelf && !o.falling && o.loaded <= 0
+                    && (o.transform.position - center).sqrMagnitude < 4 * R * R) return;
             if (!predict) { Sfx.Play(Sfx.Kind.Manhole, 0.4f + h.magnitude / 10); Juice.Punch(lv, c, new Vector3(1.1f, 0.6f, 1.1f)); }
             p = new Vector3(c.x, p.y, c.y);
             b.v = b.w = Vector3.zero;

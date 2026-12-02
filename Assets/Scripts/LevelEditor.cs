@@ -498,7 +498,7 @@ public class LevelEditor : MonoBehaviour
 
     public void ChangeFloor(int delta)
     {
-        floor = Mathf.Clamp(floor + delta, 0, LevelDraft.MaxFloor);
+        floor = Mathf.Clamp(floor + delta, -LevelDraft.MaxFloor, LevelDraft.MaxFloor);
         ShowHud();
     }
 
@@ -693,7 +693,7 @@ public class LevelEditor : MonoBehaviour
         {
             if (request != communityRequest || !ui.OnCommunity) return;
             ui.Toast("Community non raggiungibile: " + Short(ex));
-            ShowList();
+            ui.LeaveCommunity();
             return;
         }
         if (request == communityRequest && ui.OnCommunity) ui.ShowCommunity(this, list);

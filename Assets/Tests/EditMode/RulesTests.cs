@@ -280,4 +280,12 @@ public class RulesTests
         s = Rules.NineBall(1, 1, None, new[] { 9 });
         Assert.IsTrue(s.foul && s.respot, "9 off the table: foul and respot");
     }
+
+    [Test] public void Title_OnePerWorldBeaten()
+    {
+        Assert.AreEqual("Novellino", Rules.Title(0));
+        Assert.AreEqual("Apprendista", Rules.Title(1));
+        Assert.AreEqual("Pool Master", Rules.Title(Rules.Titles.Length - 1));
+        Assert.AreEqual("Pool Master", Rules.Title(99), "more worlds than titles: the top one");
+    }
 }

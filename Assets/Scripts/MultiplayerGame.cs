@@ -596,7 +596,7 @@ public partial class MultiplayerGame : MonoBehaviour
         {
             // the clock stops when the 8 drops into the pocket, not when the balls settle
             if (b.number == 8 && b.pocket != null && players.TryGetValue(b.owner, out var o8) && o8.pottedAt < 0) o8.pottedAt = Time.time - roundStart;
-            if (!b.gameObject.activeSelf || b.transform.position.y > -0.6f) continue;
+            if (!b.gameObject.activeSelf || b.transform.position.y > level.floor * LevelBuilder.FloorStep - 0.6f) continue; // under the lowest floor
             b.gameObject.SetActive(false);
             if (b.owner >= 0 && players.TryGetValue(b.owner, out var owner))
                 (b.pocket != null ? owner.potted : owner.lost).Add(b.number);

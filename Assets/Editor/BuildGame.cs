@@ -1,3 +1,4 @@
+using System.Linq;
 using System.IO;
 using UnityEditor;
 using UnityEditor.Build.Reporting;
@@ -16,7 +17,7 @@ public static class BuildGame
         IncludeShaders();
         var report = BuildPipeline.BuildPlayer(new BuildPlayerOptions
         {
-            scenes = new[] { "Assets/Scenes/Level01.unity" },
+            scenes = EditorBuildSettings.scenes.Where(s => s.enabled).Select(s => s.path).ToArray(), // Menu first (GameScenesCreator)
             locationPathName = Output,
             target = BuildTarget.StandaloneWindows64,
             options = BuildOptions.None,

@@ -95,7 +95,7 @@ public partial class GameUI
         var c = Corner(full, new Vector2(0.5f, 0.5f));
         var accent = Worlds.ThemeOf(0).accent;
         Bar(c, new Vector2(0, 300), new Vector2(290, 80), 18, ("Nuovo livello", accent, Ink, () => e.Open(null)), ("Incolla livello", Glass, White, e.PasteFromList),
-            ("Importa file", Glass, White, e.Import), ("Apri cartella", Glass, White, LevelEditor.OpenFolder), ("♥ Community", Online, Ink, e.ShowCommunity));
+            ("Importa file", Glass, White, e.Import), ("Apri cartella", Glass, White, LevelEditor.OpenFolder));
 
         var names = LevelEditor.Names().Where(n => e.filter.Length == 0 || n.IndexOf(e.filter, StringComparison.OrdinalIgnoreCase) >= 0).ToList();
         int pages = Mathf.Max(1, (names.Count + CardsPerPage - 1) / CardsPerPage);
@@ -131,8 +131,8 @@ public partial class GameUI
     {
         Hide();
         corner = sharp;
+        myLevelsBack = OnPc(3) ? () => ShowMultiplayer(null) : e.ShowList;
         screen = Page.Community;
-        myLevelsBack = e.ShowList;
         var full = Rect(root, Vector2.zero, Vector2.zero);
         Box(full, new Color(0, 0, 0, 0.55f), Vector2.zero, Vector2.zero, null);
         var top = Corner(full, new Vector2(0, 1));

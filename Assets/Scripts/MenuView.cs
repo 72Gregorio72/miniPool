@@ -3,18 +3,31 @@ using UnityEngine;
 using UnityEngine.UI;
 
 /// <summary>
-/// The menu's hand-edited layout (Resources/Menu/Menu.prefab, made by MenuPrefabCreator; an instance in the open scene wins):
-/// the canvas with the home and level select panels, the camera pose over the table and where the level balls sit.
-/// GameUI only fills texts, wires the buttons and moves things. In edit mode it builds the table (and the level balls when
-/// the Levels panel is active, empty with Worlds) as an unsaved preview, so the Game view shows the menu as it will look.
+/// The menu's hand-edited layout (Resources/Menu/Menu.prefab, made by MenuPrefabCreator; the instance in the Menu scene wins).
+/// The room is the menu: a camera per place (home = the room from 3/4 with the world's level balls on the table, levels = over
+/// the table, skins = the side table with the tray of cue balls); GameUI flies the game camera from one to the other.
+/// GameUI only fills texts, wires the buttons and moves things. In edit mode it builds the room (level balls with Home or
+/// Levels on, the tray with Skins) as an unsaved preview, and the Game view shows the active panel's camera.
 /// The table is always built at the world origin: keep this object's root at (0, 0, 0).
 /// </summary>
 [ExecuteAlways]
 public class MenuView : MonoBehaviour
 {
     [Header("Camera e tavolo")]
-    [Tooltip("Il menu si vede da questa camera (posizione, rotazione, FOV). Al Play la camera principale ne copia la posa e questa si spegne.")]
+    [Tooltip("Home: la stanza vista di 3/4 con le palle dei livelli sul tavolo. Al Play la camera principale vola sulla posa della pagina e queste si spengono.")]
+    public Camera homeView;
+    [Tooltip("Selezione livelli: sopra il tavolo (posizione, rotazione, FOV)")]
     public Camera view;
+    [Tooltip("La stanza del menu: ogni pezzo (pareti, pavimento, tappeto, quadri, rastrelliera, lampade) si sposta, ruota, copia o cancella a mano. I colori seguono il mondo (RoomPart). Vuoto = stanza generata dal codice")]
+    public Transform room;
+    [Tooltip("Misura della stanza del menu: x = larghezza, y = altezza, z = profondità (unità del mondo, 7 = 1 m), centrata sul tavolo. Pavimento, soffitto e pareti si rifanno da soli; i mobili restano dove li metti")]
+    public Vector3 roomSize = new(60, 21, 50);
+    [Tooltip("Schermi nella stanza (canvas world space): la locandina del campione (profilo) e il monitor del PC (multiplayer, amici, community). Le pagine si disegnano qui dentro e la camera vola davanti")]
+    public RectTransform posterScreen, pcScreen;
+    [Tooltip("Barra delle schede del PC (Gioca, Amici, Online, Community, Esci): un pulsante per scheda, in quest'ordine")]
+    public Button[] pcTabs;
+    [Tooltip("Cerniera dell'anta della porta di Crea livelli: si apre girando attorno alla sua y")]
+    public Transform doorHinge;
     [Tooltip("Dove stanno le palle dei livelli 1..15, in ordine (si spostano nella Scene view)")]
     public Transform[] levelSlots = new Transform[15];
     public float ballScale = 1.4f;
@@ -44,43 +57,58 @@ public class MenuView : MonoBehaviour
     [Tooltip("Ingrandimento della carta scelta")] public float cardHoverScale = 1.06f;
 
     [Header("Skin della bianca")]
-    [Tooltip("Camera della pagina skin (il tavolo in verticale)")] public Camera skinView;
+    [Tooltip("Camera della pagina skin (guarda il tavolino col vassoio)")] public Camera skinView;
+    [Tooltip("Centro del piano del tavolino delle skin nella stanza; il vassoio ha le righe verso la sua +z (la prima in fondo)")] public Transform skinSpot;
     public RectTransform skins;
     public Text skinName, skinState;
     public Button tableSkinButton, skinBackButton;
-    [Tooltip("Palle per riga (attraverso il tavolo); le righe scendono lungo il tavolo, l'ultima è centrata")] public int skinColumns = 3;
-    [Tooltip("Distanza tra le palle: x attraverso il tavolo, y lungo il tavolo (unità del mondo)")] public Vector2 skinSpacing = new(2.4f, 2.6f);
-    public float skinBallScale = 2f;
+    [Tooltip("Conche per riga nel vassoio; 0 = vassoio quadrato (righe = colonne, quante bastano per tutte le skin)")] public int skinColumns;
+    [Tooltip("Misura di una casella del vassoio (una conca): x lungo la riga, y tra le righe (unità del mondo)")] public Vector2 skinSpacing = new(0.75f, 0.75f);
+    public float skinBallScale = 1f;
 
     [HideInInspector] public int layoutVersion; // MenuPrefabCreator.Upgrade
 
-    /// <summary>Where skin `i` of `count` sits on the table centered on `center`: rows along the table (+x is up on the skin camera), last row centered.</summary>
-    public Vector3 SkinSpot(int i, int count, Vector3 center)
-    {
-        int cols = SkinColumns(count), rows = (count + cols - 1) / cols, row = i / cols, col = i % cols;
-        int inRow = Mathf.Min(cols, count - row * cols);
-        return new Vector3(center.x + ((rows - 1) / 2f - row) * skinSpacing.y, Ball.Radius * skinBallScale, center.z - (col - (inRow - 1) / 2f) * skinSpacing.x);
-    }
+    const float TrayCellHeight = 0.4f, TrayBowlDepth = 0.24f; // BallTrayCell in Blender/make_models.py (cell = 1 x 1)
+    const float TrayBorder = 0.35f, TrayBaseHeight = 0.15f;
 
-    /// <summary>Balls per row on the skin table: at most 6 rows, more skins = more columns.</summary>
-    public int SkinColumns(int count) => Mathf.Max(1, skinColumns, (count + 5) / 6);
-
-    /// <summary>The pool table widened so `count` skins fit across it with a ball of margin to the cushions; same length.
-    /// `shift` = how far its center moved along +z from the 9-row table the skin camera frames (the camera slides by it).</summary>
-    public string SkinTable(int count, out int shift)
+    /// <summary>Builds the side table at skinSpot (wooden top and four legs down to the floor) with the black ball tray on
+    /// it: one cell with a bowl per skin in a square grid (BallTrayCell models), on a base with a border. Returns its root and
+    /// where each of `count` balls sits (world positions, ball centers), row by row from the far side.</summary>
+    public Transform SkinTray(Transform parent, int count, Worlds.Theme t, out Vector3[] spots)
     {
-        int rows = Mathf.Max(9, Mathf.CeilToInt((SkinColumns(count) - 1) * skinSpacing.x + 3) | 1); // odd: same center as the 9-row table + shift
-        shift = (rows - 9) / 2;
-        string rail = "O########O########O", felt = "#" + new string('.', 17) + "#";
-        return rail + "\n" + string.Concat(System.Linq.Enumerable.Repeat(felt + "\n", rows)) + rail;
+        var root = new GameObject("SkinTable").transform;
+        root.SetParent(parent, false);
+        spots = new Vector3[count];
+        if (!skinSpot) return root;
+        int cols = skinColumns > 0 ? skinColumns : Mathf.Max(1, Mathf.CeilToInt(Mathf.Sqrt(count)));
+        int rows = skinColumns > 0 ? Mathf.Max(1, (count + cols - 1) / cols) : cols;
+        var o = skinSpot.position;
+        var rot = skinSpot.rotation;
+        void Part(string model, Vector3 local, Vector3 size, Color c) =>
+            LevelBuilder.Visual(model, PrimitiveType.Cube, o + rot * local, size, rot, c, root);
+        var cell = new Vector3(skinSpacing.x, TrayCellHeight * skinSpacing.x, skinSpacing.y);
+        var tray = new Vector2(cols * cell.x + 2 * TrayBorder, rows * cell.z + 2 * TrayBorder);
+        var top = new Vector2(tray.x + 1.2f, tray.y + 1.2f);
+        float h = o.y + LevelBuilder.TableHeight; // the low table (CoffeeTable model): from the floor (y = -TableHeight) to the top
+        Part("CoffeeTable", new Vector3(0, -h / 2, 0), new Vector3(top.x, h, top.y), t.darkWood);
+        Part("BallTrayBase", new Vector3(0, TrayBaseHeight / 2, 0), new Vector3(tray.x, TrayBaseHeight, tray.y), Color.black);
+        float y0 = TrayBaseHeight - 0.02f; // cells sunk a little in the base: its chamfer makes the border's edge
+        for (int r = 0; r < rows; r++)
+            for (int c = 0; c < cols; c++)
+                Part("BallTrayCell", new Vector3((c - (cols - 1) / 2f) * cell.x, y0 + cell.y / 2, ((rows - 1) / 2f - r) * cell.z), cell, Color.black);
+        // the ball rests on the bottom of its bowl
+        float ballY = y0 + (TrayCellHeight - TrayBowlDepth) * skinSpacing.x + Ball.Radius * skinBallScale;
+        for (int i = 0; i < count; i++)
+            spots[i] = o + rot * new Vector3((i % cols - (cols - 1) / 2f) * cell.x, ballY, ((rows - 1) / 2f - i / cols) * cell.z);
+        return root;
     }
 
 #if UNITY_EDITOR
     Transform preview;
-    int previewState; // 1 = Levels panel on (balls on the slots), 2 = Worlds panel on: empty table
+    int previewState; // 1 = Levels panel on (balls on the slots), 2 = Worlds panel on: empty table, 4 = Skins (its camera; the tray is always there), 8 = Home (balls)
 
     int PanelState() => (levels && levels.gameObject.activeInHierarchy ? 1 : 0) | (worlds && worlds.gameObject.activeInHierarchy ? 2 : 0)
-        | (skins && skins.gameObject.activeInHierarchy ? 4 : 0);
+        | (skins && skins.gameObject.activeInHierarchy ? 4 : 0) | (home && home.gameObject.activeInHierarchy ? 8 : 0);
     readonly List<Transform> previewBalls = new();
 
     void OnEnable()
@@ -102,37 +130,52 @@ public class MenuView : MonoBehaviour
         previewBalls.Clear();
     }
 
+    /// <summary>The menu table of world w (0-based) under Resources, edited with MiniPool > Editor Livelli > Tavoli menu: its balls 1-15
+    /// are where that world's level balls sit. Missing = the regulation PoolTable with the LevelSlots.</summary>
+    public static string TablePath(int w) => $"MenuTables/world{w + 1}";
+
+    /// <summary>The menu table text of world w and whether it's the world's own (its balls = the slots).</summary>
+    public static string TableText(int w, out bool own)
+    {
+        var t = Resources.Load<TextAsset>(TablePath(w));
+        own = t;
+        return t ? t.text : Resources.Load<TextAsset>("PoolTable")?.text;
+    }
+
     void Rebuild()
     {
         if (!this || Application.isPlaying || !isActiveAndEnabled) return;
         Clear();
-        var text = Resources.Load<TextAsset>("PoolTable")?.text;
+        if (transform.parent == null && transform.position != Vector3.zero) transform.position = Vector3.zero; // the table is built at the origin
+        var text = TableText(0, out bool own);
         if (text == null) return;
         previewState = PanelState();
         LevelBuilder.SetTheme(Worlds.ThemeOf(0));
-        int shift = 0;
-        if ((previewState & 4) != 0) text = SkinTable(BallArt.Skins.Length, out shift);
-        var lv = LevelBuilder.Build(previewState != 0 ? text.Split("---")[0] : text, "MenuPreview");
+        var lv = LevelBuilder.Build(own ? text : text.Split("---")[0], "MenuPreview"); // the regulation table's triangle isn't in the menu
         preview = lv.root;
-        LevelBuilder.Room(lv);
-        // the lamps hide themselves only in Play (LampHider): here they'd hang between the menu camera and the table
-        if (preview.Find("Lamps") is { } lamps) foreach (var r in lamps.GetComponentsInChildren<Renderer>()) r.enabled = false;
-        if ((previewState & 1) != 0)
+        if (room) LevelBuilder.PaintRoom(LevelBuilder.RoomShell(lv.bounds.center, roomSize, preview)); // walls of the chosen size
+        else
+        {
+            LevelBuilder.Room(lv);
+            // the lamps hide themselves only in Play (LampHider): here they'd hang between the menu camera and the table
+            foreach (var lamp in preview.GetComponentsInChildren<LampHider>()) foreach (var r in lamp.GetComponentsInChildren<Renderer>()) r.enabled = false;
+        }
+        if (!own) // the world's own table brings its balls (MenuTables), else they go on the prefab's slots
             for (int i = 0; i < levelSlots.Length; i++)
                 if (levelSlots[i]) previewBalls.Add(LevelBuilder.SpawnBall(i + 1, levelSlots[i].position, preview).transform);
-        if ((previewState & 4) != 0)
-            for (int i = 0; i < BallArt.Skins.Length; i++)
+        {
+            SkinTray(preview, BallArt.Skins.Length, Worlds.ThemeOf(0), out var spots);
+            for (int i = 0; i < spots.Length; i++)
             {
-                var b = LevelBuilder.SpawnBall(0, SkinSpot(i, BallArt.Skins.Length, lv.bounds.center), preview);
+                var b = LevelBuilder.SpawnBall(0, spots[i], preview);
                 foreach (var r in b.GetComponentsInChildren<Renderer>()) r.sharedMaterial = BallArt.CueMaterial(i);
                 b.transform.localScale = Vector3.one * skinBallScale;
             }
-        // the skin page has its own camera: the Game view and the canvas follow the panel being edited
-        preview.position += Vector3.back * shift; // the wider skin table centered where the skin camera looks
-        bool skinPage = (previewState & 4) != 0 && skinView;
-        if (skinView) skinView.enabled = skinPage;
-        if (view) view.enabled = !skinPage;
-        if (canvas) canvas.worldCamera = skinPage ? skinView : view;
+        }
+        // each page has its camera: the Game view and the canvas follow the panel being edited
+        var shown = (previewState & 4) != 0 && skinView ? skinView : (previewState & 8) != 0 && homeView ? homeView : view;
+        foreach (var c in new[] { homeView, view, skinView }) if (c) c.enabled = c == shown;
+        if (canvas) canvas.worldCamera = shown;
         UnityEngine.SceneManagement.SceneManager.MoveGameObjectToScene(preview.gameObject, gameObject.scene); // prefab mode too
         foreach (var t in preview.GetComponentsInChildren<Transform>(true)) t.gameObject.hideFlags = HideFlags.DontSave | HideFlags.NotEditable;
         Update();
@@ -143,6 +186,8 @@ public class MenuView : MonoBehaviour
     {
         if (Application.isPlaying) return;
         if (previewState != PanelState()) { Rebuild(); return; }
+        bool editing = GameObject.Find("LevelEditorPreview"); // the Editor Livelli window shows its own table in the same place
+        if (preview && preview.gameObject.activeSelf == editing) preview.gameObject.SetActive(!editing);
         for (int i = 0; i < previewBalls.Count && i < levelSlots.Length; i++)
             if (previewBalls[i] && levelSlots[i])
             {

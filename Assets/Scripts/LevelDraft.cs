@@ -92,8 +92,8 @@ public class LevelDraft
         [LevelBuilder.PortalOrange] = "Portale arancione: entrando si esce dal blu. Uno per livello.",
         ['I'] = "Ghiaccio: niente attrito, la palla scivola quasi senza rallentare.",
         ['M'] = "Sabbia: frena molto.",
-        [LevelBuilder.Water] = "Acqua: alta un piano, la palla affonda piano e rallenta. Una sopra l'altra = piscina profonda. Se accanto c'è panno si sparge per 5 caselle e trascina le palle.",
-        [LevelBuilder.Lava] = "Lava: alta un piano, vaporizza la palla che la tocca. Se accanto c'è panno si sparge per 5 caselle.",
+        [LevelBuilder.Water] = "Acqua: alta un piano, la palla affonda piano e rallenta. Una sopra l'altra = piscina profonda. Se accanto c'è panno si sparge per 5 caselle e trascina le palle. Su una buca la riempie.",
+        [LevelBuilder.Lava] = "Lava: alta un piano, vaporizza la palla che la tocca. Se accanto c'è panno si sparge per 5 caselle. Su una buca la riempie.",
         ['W'] = "Tombino: la palla che ci entra si ferma al centro.",
         ['Z'] = "Calamita: attira le palle in movimento vicine; se rallentano molto le lascia fermare.",
         [LevelBuilder.WindFan] = "Ventilatore: blocco solido che soffia per 3 tile verso la freccia, fermato da sponde e blocchi.",
@@ -121,7 +121,7 @@ public class LevelDraft
 
     public const string BallChars = "123456789ABCDEF";
     public const char MoveTool = '\u0001', CopyTool = '\u0002', BallEraser = '\u0003'; // brush values that aren't tiles
-    public const int MaxFloor = 6, RotateStep = 15;
+    public const int MaxFloor = 100, RotateStep = 15; // floors go from -MaxFloor to MaxFloor
 
     public static bool IsTool(char c) => c is MoveTool or CopyTool;
 

@@ -296,7 +296,8 @@ public static partial class LevelBuilder
         return angles;
     }
 
-    // "sotto <x> <z> <c>" in the object section: the table under the module on tile (x, z) when it isn't felt (a rail '#' or a bridge '_')
+    // "sotto <x> <z> <c>" in the object section: the table under the module on tile (x, z) when it isn't felt (a rail '#' or a bridge '_';
+    // a pocket 'O' under water / lava = the pocket full of it)
     public const string UnderTag = "sotto";
 
     // modules that stand on the table instead of replacing it: on felt, on a rail or on a bridge's deck
@@ -311,7 +312,7 @@ public static partial class LevelBuilder
     {
         var under = new Dictionary<Vector2Int, char>();
         foreach (var f in SectionLines(text))
-            if (f.Length == 4 && f[0] == UnderTag && int.TryParse(f[1], out int x) && int.TryParse(f[2], out int z) && HoldsModule(f[3][0]))
+            if (f.Length == 4 && f[0] == UnderTag && int.TryParse(f[1], out int x) && int.TryParse(f[2], out int z) && (HoldsModule(f[3][0]) || f[3][0] == 'O'))
                 under[new Vector2Int(x, z)] = f[3][0];
         return under;
     }
@@ -442,7 +443,7 @@ public static partial class LevelBuilder
             string text = ToText(p.cells, out var at, p.objects, p.angles, null, p.under, p.above);
             var cols = p.solid.Where(p.cells.ContainsKey).OrderBy(k => k.y).ThenBy(k => k.x).Select(k => $" {k.x - at.x},{k.y - at.y}").ToList();
             if (!solid && kv.Key != used[0].Key && cols.Count > 0) text = AddLines(text, ColumnTag + string.Concat(cols) + "\n");
-            if (kv.Key != 0 || at != min) sb.Append($"{FloorTag} {kv.Key} {at.x - min.x} {at.y - min.y}\n");
+            if (kv.Key != 0 || at != min || sb.Length > 0) sb.Append($"{FloorTag} {kv.Key} {at.x - min.x} {at.y - min.y}\n"); // floor 0 after a negative floor needs its line too
             sb.Append(text);
         }
         return AddLines(sb.ToString(), (solid ? SolidTag + "\n" : "") + extra);
@@ -600,7 +601,7 @@ public static partial class LevelBuilder
         if (under != null)
         {
             char ground = old == default ? '.' : OnTop(old) ? under.GetValueOrDefault(cell, '.') : old;
-            if (OnTop(c) && HoldsModule(ground)) under[cell] = ground;
+            if (OnTop(c) && (HoldsModule(ground) || (ground == 'O' && IsLiquid(c)))) under[cell] = ground; // a liquid on a pocket fills it
             else under.Remove(cell);
         }
         cells[cell] = c;
@@ -913,7 +914,7 @@ public static partial class LevelBuilder
         var below = main.sheets.Find(s => s.floor == floor - 1);
         for (int r = 0; below != null && r < h; r++)
             for (int x = 0; x < w; x++)
-                if (IsLiquid(tiles[x, r]) && At(below.tiles, new Vector2Int(x, h - 1 - r)) == tiles[x, r]) lv.ground[x, r] = ' ';
+                if (IsLiquid(tiles[x, r]) && lv.ground[x, r] != 'O' && At(below.tiles, new Vector2Int(x, h - 1 - r)) == tiles[x, r]) lv.ground[x, r] = ' ';
         // a platform's track runs over nothing (a saw's lies on the felt)
         foreach (var t in main.trackPaths.Values)
             foreach (var (f, k) in t.nodes)
@@ -965,7 +966,7 @@ public static partial class LevelBuilder
 
     static void TableBase(Level lv)
     {
-        float legTop = FloorThickness + 0.6f;
+        float legTop = FloorThickness + 0.6f, y0 = Mathf.Min(0, lv.floor * FloorStep); // under a negative lowest floor the whole table sinks
         int w = lv.tiles.GetLength(0), h = lv.tiles.GetLength(1);
         // under the lowest floor; columns stand on it too
         bool Solid(int x, int z) => lv.sheets.Any(s => (s == lv || s.columns.Contains(new Vector2Int(x, z))) && !IsVoid(At(s.ground, new Vector2Int(x, z))));
@@ -976,7 +977,7 @@ public static partial class LevelBuilder
                 if (!Solid(x, z)) continue;
                 int start = x;
                 while (x + 1 < w && Solid(x + 1, z)) x++;
-                Visual("Apron", PrimitiveType.Cube, new Vector3((start + x) / 2f, -(FloorThickness + 0.3f), z), new Vector3(x - start + 1, 0.6f, 1),
+                Visual("Apron", PrimitiveType.Cube, new Vector3((start + x) / 2f, y0 - (FloorThickness + 0.3f), z), new Vector3(x - start + 1, 0.6f, 1),
                     Quaternion.identity, DarkWood, lv.root);
             }
         // a leg under every outer corner of the shape (both side neighbors toward that corner are empty)
@@ -986,7 +987,7 @@ public static partial class LevelBuilder
                     foreach (var sx in new[] { -1, 1 })
                         foreach (var sz in new[] { -1, 1 })
                             if (!Solid(x + sx, z) && !Solid(x, z + sz))
-                                Visual("Leg", PrimitiveType.Cylinder, new Vector3(x - sx * 0.1f, -(legTop + TableHeight) / 2, z - sz * 0.1f),
+                                Visual("Leg", PrimitiveType.Cylinder, new Vector3(x - sx * 0.1f, y0 - (legTop + TableHeight) / 2, z - sz * 0.1f),
                                     new Vector3(0.9f, TableHeight - legTop, 0.9f), Quaternion.identity, DarkWood, lv.root);
     }
 
@@ -1044,6 +1045,10 @@ public static partial class LevelBuilder
     public static readonly Color WormSandColor = new(0.72f, 0.55f, 0.28f);
     static readonly Color WormColor = new(0.66f, 0.5f, 0.32f);
     static readonly Color PenguinColor = new(0.1f, 0.13f, 0.22f), PenguinBelly = new(0.97f, 0.97f, 0.94f), PenguinBeak = new(1f, 0.6f, 0.12f), SnowColor = new(0.93f, 0.97f, 1f);
+    static readonly Color PcCaseColor = new(0.85f, 0.82f, 0.72f), PcKeysColor = new(0.32f, 0.31f, 0.3f), ScreenColor = new(0.05f, 0.08f, 0.1f),
+        DeskTopColor = new(0.12f, 0.32f, 0.18f); // menu room PC corner
+    static readonly Color LeatherColor = new(0.28f, 0.05f, 0.05f), LeatherSeatColor = new(0.42f, 0.1f, 0.08f); // menu room armchairs
+    static readonly Color TrayColor = new(0.06f, 0.06f, 0.07f), TrayBowlColor = new(0.12f, 0.12f, 0.13f); // skin ball tray
     static readonly Color LampShadeColor = new(0.05f, 0.32f, 0.2f), LampGlowColor = new(1f, 0.86f, 0.55f), BrassColor = new(0.85f, 0.65f, 0.25f);
 
     // Blender material name -> color (Unity's FBX import colors aren't reliable in URP)
@@ -1061,7 +1066,7 @@ public static partial class LevelBuilder
         ["Worm"] = WormColor, ["WormBelly"] = new(0.88f, 0.76f, 0.56f), ["WormRidge"] = new(0.46f, 0.33f, 0.2f), ["WormMouth"] = new(0.6f, 0.12f, 0.16f),
         ["WormTooth"] = new(0.98f, 0.96f, 0.88f), ["WormSand"] = WormSandColor, ["WormSandDot"] = new(0.5f, 0.36f, 0.17f),
         ["PenguinScarf"] = new(0.9f, 0.16f, 0.22f), ["PenguinZone"] = SnowColor, ["PenguinPrint"] = new(0.58f, 0.72f, 0.9f),
-        ["LampShade"] = LampShadeColor, ["LampGlow"] = LampGlowColor, ["Brass"] = BrassColor,
+        ["LampShade"] = LampShadeColor, ["LampGlow"] = LampGlowColor, ["Brass"] = BrassColor, ["Tray"] = TrayColor, ["Leather"] = LeatherColor, ["PcCase"] = PcCaseColor, ["PcKeys"] = PcKeysColor, ["Screen"] = ScreenColor, ["DeskTop"] = DeskTopColor, ["LeatherSeat"] = LeatherSeatColor, ["TrayBowl"] = TrayBowlColor,
     };
 
     // world look for the next Build (models pick their wood/felt through Palette)

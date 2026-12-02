@@ -35,6 +35,7 @@ public static partial class LevelBuilder
         public Vector2Int cell;
         public Vector2 center;
         public float radius;
+        public List<Vector2> funnel; // the opening between the jaws (null: a plain hole in the felt), for a liquid pouring in
     }
 
     class Opening
@@ -72,6 +73,7 @@ public static partial class LevelBuilder
                     var op = MakeOpening(t, new Vector2Int(x, z));
                     float py = lv.BaseY(op.pk.cell);
                     for (int j = 0; j < op.jaws.Count; j++) { var n = op.jaws[j]; n.y = py; op.jaws[j] = n; }
+                    op.pk.funnel = op.funnel;
                     openings.Add(op);
                     lv.pockets.Add(op.pk);
                 }

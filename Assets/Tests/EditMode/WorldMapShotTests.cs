@@ -17,7 +17,7 @@ public class WorldMapShotTests
         LevelBuilder.SetTheme(theme);
         var lv = LevelBuilder.Build(Resources.Load<TextAsset>("PoolTable").text.Split("---")[0], "shot");
         LevelBuilder.Room(lv);
-        if (lv.root.Find("Lamps") is { } lamps) Object.DestroyImmediate(lamps.gameObject);
+        foreach (var lamp in lv.root.GetComponentsInChildren<LampHider>()) Object.DestroyImmediate(lamp.gameObject);
         WorldMap.Build(lv.root, theme.felt, 2);
         var away = new Vector3(5000, 0, 5000); // away from the Level Editor's preview, which lives at the origin
         for (int w = 0; w < Worlds.Themes.Length; w++)

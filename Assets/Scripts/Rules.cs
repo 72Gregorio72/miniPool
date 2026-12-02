@@ -33,6 +33,12 @@ public static class Rules
         (mode == Mode.Easy ? 0 : 5 + (firstBeaten ? 20 : 0) + (newCrown ? 30 : 0) + (firstHard ? 15 : 0)) * (secret ? SecretPay : 1);
     public const int SecretPay = 10;
 
+    /// <summary>The champion poster's titles, one more per world beaten (every level of it): from Novellino up to Pool Master.</summary>
+    public static readonly string[] Titles = { "Novellino", "Apprendista", "Sfidante", "Professionista", "Campione", "Gran Campione", "Pool Master" };
+
+    /// <summary>The title for this many worlds beaten (the last one also for more).</summary>
+    public static string Title(int worldsBeaten) => Titles[System.Math.Clamp(worldsBeaten, 0, Titles.Length - 1)];
+
     /// <summary>A world's secret level opens when every one of its levels has the crown.</summary>
     public static bool SecretOpen(int crowns, int levels) => levels > 0 && crowns >= levels;
 

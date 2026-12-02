@@ -741,6 +741,198 @@ def worm_sand():
     export(join(parts, "WormSand"), "WormSand")
 
 
+def ball_tray():
+    # ball tray of the skin page (MenuView.SkinTray): Unity tiles the cell in a square grid on the base, the cells join
+    # into one black slab. Cell 1 x 1 x 0.4 with a round bowl (sphere r 0.42, center 0.18 over the top: 0.24 deep,
+    # TRAY_BOWL_DEPTH in MenuView), the bowl a bit lighter; base = black plate with one chamfer, a border around the cells
+    reset()
+    cell = chamfer_box("BallTrayCell", (1, 1, 0.4), 0.0001, "Tray", location=(0, 0, 0.2))
+    bpy.ops.mesh.primitive_uv_sphere_add(segments=16, ring_count=8, radius=0.42, location=(0, 0, 0.58))
+    bowl = bpy.context.active_object
+    bowl.data.materials.append(material("TrayBowl"))
+    mod = cell.modifiers.new("cut", "BOOLEAN")
+    mod.operation, mod.object, mod.solver, mod.material_mode = "DIFFERENCE", bowl, "EXACT", "TRANSFER"
+    bpy.context.view_layer.objects.active = cell
+    bpy.ops.object.modifier_apply(modifier=mod.name)
+    bpy.data.objects.remove(bowl)
+    export(cell, "BallTrayCell")
+    reset()
+    export(chamfer_box("BallTrayBase", (1, 1, 0.2), 0.06, "Tray"), "BallTrayBase")
+
+
+def armchair():
+    # club armchair (menu room lounge): leather body, rolled arms and back, seat cushion, brass nailheads, dark wood feet; faces -Y
+    reset()
+
+    def roll(name, r, length, mat, loc, axis):  # 8-sided leather roll lying along x or y
+        obj = lathe(name, [(-length / 2, r, 0), (length / 2, r, 0)], [mat], segments=8)
+        obj.rotation_euler = (math.radians(90), 0, 0) if axis == "y" else (0, math.radians(90), 0)
+        obj.location = loc
+        return obj
+
+    parts = [chamfer_box("Body", (0.84, 0.82, 0.32), 0.04, "Leather", location=(0, 0, 0.22)),
+             chamfer_box("Seat", (0.54, 0.7, 0.12), 0.035, "LeatherSeat", location=(0, -0.05, 0.43))]
+    back = chamfer_box("Back", (0.84, 0.2, 0.46), 0.05, "Leather", location=(0, 0.31, 0.58))
+    back.rotation_euler = (math.radians(-8), 0, 0)  # leans back
+    parts.append(back)
+    parts.append(roll("BackRoll", 0.1, 0.86, "Leather", (0, 0.36, 0.78), "x"))
+    for x in (-1, 1):
+        parts.append(chamfer_box("Arm", (0.17, 0.8, 0.54), 0.03, "Leather", location=(0.355 * x, 0.0, 0.33)))
+        parts.append(roll("ArmRoll", 0.1, 0.84, "Leather", (0.37 * x, -0.01, 0.6), "y"))
+        parts.append(roll("ArmCap", 0.045, 0.02, "Brass", (0.37 * x, -0.435, 0.6), "y"))  # brass button on the roll front
+        for k in range(4):  # nailheads down the arm front
+            parts.append(blob("Stud", (0.355 * x, -0.405, 0.44 - 0.1 * k), (0.02, 0.012, 0.02), "Brass", segments=6, rings=2))
+        for y in (-1, 1):
+            parts.append(lathe("Foot", [(0.0, 0.03, 0), (0.07, 0.04, 0)], ["DarkWood"], segments=8))
+            parts[-1].location = (0.36 * x, 0.34 * y, 0)
+    export(join(parts, "Armchair"), "Armchair")
+
+
+def coffee_table():
+    # club coffee table under the skin ball tray: flat square top (Wood, widest part), apron, lower shelf, 4 turned legs with brass feet
+    reset()
+    parts = [chamfer_box("Top", (1, 1, 0.07), 0.02, "DarkWood", "Wood", location=(0, 0, 0.415)),
+             chamfer_box("Apron", (0.86, 0.86, 0.08), 0.015, "DarkWood", location=(0, 0, 0.34)),
+             chamfer_box("Shelf", (0.8, 0.8, 0.035), 0.012, "DarkWood", location=(0, 0, 0.1))]
+    profile = [(0, 0.04, 1), (0.035, 0.045, 1), (0.045, 0.03, 0), (0.1, 0.05, 0), (0.16, 0.032, 0),
+               (0.24, 0.028, 0), (0.28, 0.045, 0), (0.38, 0.045, 0)]
+    for sx in (-1, 1):
+        for sy in (-1, 1):
+            leg_obj = lathe("Leg", profile, ["DarkWood", "Brass"], segments=8)
+            leg_obj.location = (sx * 0.38, sy * 0.38, 0)
+            parts.append(leg_obj)
+    export(join(parts, "CoffeeTable"), "CoffeeTable")
+
+
+def desk():
+    # study desk (menu room multiplayer corner): flat top 1.4 x 0.7, green leather blotter flush-ish, solid side panel on the
+    # left, drawer pedestal on the right with brass knobs, back modesty panel; sitter on -Y, top at z 0.76, nothing above it
+    reset()
+    parts = [chamfer_box("Top", (1.4, 0.7, 0.04), 0.012, "DarkWood", "Wood", location=(0, 0, 0.74)),
+             chamfer_box("Blotter", (0.9, 0.46, 0.01), 0.002, "DeskTop", location=(-0.05, 0.02, 0.757)),
+             chamfer_box("Side", (0.06, 0.62, 0.66), 0.015, "DarkWood", location=(-0.63, 0, 0.39)),
+             chamfer_box("Plinth", (0.1, 0.66, 0.06), 0.012, "DarkWood", location=(-0.63, 0, 0.03)),
+             chamfer_box("Pedestal", (0.44, 0.62, 0.66), 0.015, "DarkWood", location=(0.44, 0, 0.39)),
+             chamfer_box("PedestalPlinth", (0.48, 0.66, 0.06), 0.012, "DarkWood", location=(0.44, 0, 0.03)),
+             chamfer_box("Back", (0.86, 0.03, 0.42), 0.01, "DarkWood", location=(-0.17, 0.27, 0.5)),
+             chamfer_box("Apron", (0.8, 0.04, 0.08), 0.01, "DarkWood", location=(-0.17, -0.3, 0.68))]
+    for k, (z, h) in enumerate(((0.6, 0.12), (0.43, 0.18), (0.2, 0.24))):  # drawer fronts, deeper toward the floor
+        parts.append(chamfer_box("Drawer", (0.38, 0.03, h), 0.012, "Wood", location=(0.44, -0.315, z)))
+        parts.append(blob("Knob", (0.44, -0.34, z), (0.025, 0.025, 0.025), "Brass", segments=8, rings=3))
+    export(join(parts, "Desk"), "Desk")
+
+
+def desk_chair():
+    # captain's desk chair: low curved leather back that wraps into the arms, round seat cushion, column on a 5-spoke dark wood
+    # star with brass feet; faces -Y (back toward +Y), base on z = 0, seat top at 0.47
+    reset()
+    n, verts, faces = 10, [], []
+    for i in range(n + 1):  # curved band from the right front around the back to the left front, higher at the back
+        a = math.radians(-40 + 260 * i / n)
+        top = 0.64 + 0.14 * math.sin(a) ** 2 * (math.sin(a) > 0)
+        for r in (0.22, 0.29):
+            verts += [(r * math.cos(a), r * math.sin(a), 0.4), (r * math.cos(a), r * math.sin(a), top)]
+    for i in range(n):
+        a, b = 4 * i, 4 * (i + 1)
+        faces += [(a, b, b + 1, a + 1), (a + 2, a + 3, b + 3, b + 2), (a + 1, b + 1, b + 3, a + 3), (a, a + 2, b + 2, b)]
+    faces += [(0, 1, 3, 2), (4 * n, 4 * n + 2, 4 * n + 3, 4 * n + 1)]
+    band = mesh_object("Back", verts, faces)
+    band.data.materials.append(material("Leather"))
+    parts = [band,
+             lathe("SeatBase", [(0.36, 0.2, 0), (0.41, 0.27, 0)], ["Leather"], segments=12),
+             lathe("Seat", [(0.4, 0.255, 0), (0.45, 0.255, 0), (0.47, 0.22, 0)], ["LeatherSeat"], segments=12),
+             lathe("Column", [(0.06, 0.06, 0), (0.12, 0.04, 0), (0.33, 0.035, 0), (0.36, 0.08, 0)], ["DarkWood"], segments=8)]
+    for k in range(5):
+        a = math.radians(90 + 72 * k)
+        spoke = chamfer_box("Spoke", (0.27, 0.05, 0.05), 0.01, "DarkWood")
+        spoke.rotation_euler = (0, 0, a)
+        spoke.location = (0.14 * math.cos(a), 0.14 * math.sin(a), 0.06)
+        parts.append(spoke)
+        foot = lathe("Foot", [(0.0, 0.03, 0), (0.035, 0.035, 0)], ["Brass"], segments=8)
+        foot.location = (0.27 * math.cos(a), 0.27 * math.sin(a), 0)
+        parts.append(foot)
+    export(join(parts, "DeskChair"), "DeskChair")
+
+
+def computer():
+    # retro desk computer (multiplayer corner): thick-bezel monitor on a neck and foot, keyboard and mouse in front; faces -Y
+    # Screen = flat 16:9 quad facing -Y, recessed 1.2 cm in the bezel: Unity puts a real canvas on it
+    # Screen as fraction of the model bounds (re-imported FBX, Blender axes): center x 0.5, y 0.5919, z 0.6367;
+    # width 0.8594 of size.x, height 0.5628 of size.z (bounds 0.64 x 0.495 x 0.5497 m)
+    reset()
+    sw, sh, cz = 0.55, 0.55 * 9 / 16, 0.35  # screen size and center height
+    bz = 0.045  # bezel width
+    parts = [chamfer_box("Case", (sw + 2 * bz, 0.05, sh + 2 * bz), 0.012, "PcCase", location=(0, 0.003, cz)),  # front at y -0.022
+             chamfer_box("Hump", (0.44, 0.12, 0.27), 0.03, "PcCase", location=(0, 0.08, cz)),  # retro deep back
+             chamfer_box("Neck", (0.07, 0.04, 0.2), 0.01, "PcCase", location=(0, 0.1, 0.12)),
+             chamfer_box("Foot", (0.26, 0.2, 0.025), 0.008, "PcCase", location=(0, 0.08, 0.0125)),
+             chamfer_box("Keyboard", (0.45, 0.15, 0.022), 0.006, "PcCase", location=(0, -0.24, 0.011)),
+             chamfer_box("Mouse", (0.06, 0.1, 0.03), 0.012, "PcCase", location=(0.27, -0.23, 0.015))]
+    for x, z, w, h in ((0, sh / 2 + bz / 2, sw + 2 * bz, bz), (0, -sh / 2 - bz / 2, sw + 2 * bz, bz),
+                       (-sw / 2 - bz / 2, 0, bz, sh), (sw / 2 + bz / 2, 0, bz, sh)):  # bezel bars in front of the screen
+        parts.append(chamfer_box("Bezel", (w, 0.016, h), 0.006, "PcCase", location=(x, -0.028, cz + z)))
+    pitch = 0.042
+    for row in range(3):  # 3 rows of 10 keys + space row
+        for k in range(10):
+            parts.append(chamfer_box("Key", (0.034, 0.026, 0.012), 0.003, "PcKeys",
+                                     location=((k - 4.5) * pitch, -0.188 - row * 0.032, 0.026)))
+    for x, w in ((-0.168, 0.076), (0, 0.22), (0.168, 0.076)):
+        parts.append(chamfer_box("Key", (w, 0.026, 0.012), 0.003, "PcKeys", location=(x, -0.284, 0.026)))
+    y = -0.022  # just in front of the case face, 1.2 cm behind the bezel front
+    screen = mesh_object("Screen", [(-sw / 2, y, cz - sh / 2), (sw / 2, y, cz - sh / 2), (sw / 2, y, cz + sh / 2),
+                                    (-sw / 2, y, cz + sh / 2)], [(0, 1, 2, 3)])
+    if screen.data.polygons[0].normal.y > 0:
+        screen.data.flip_normals()
+    screen.data.materials.append(material("Screen"))
+    parts.append(screen)
+    export(join(parts, "Computer"), "Computer")
+
+
+def door():
+    # classic hall door, two models because Unity swings the leaf. Opening 0.95 x 2.15 m.
+    # DoorFrame: centered in x, back against the wall at y = 0, room side -Y, base z = 0; jambs y -0.14..0.
+    # DoorLeaf: hinge = z axis through x = 0, y = 0, leaf toward +X, 0.05 thick centered on y = 0.
+    # Mounted: leaf origin at frame (-0.475, -0.07, 0) = closed, flush in the middle of the jambs.
+    W, H, D = 0.95, 2.15, 0.14
+    reset()
+    parts = [chamfer_box("Lintel", (1.2, D, 0.15), 0.015, "DarkWood", location=(0, -D / 2, H + 0.075)),
+             chamfer_box("Cap", (1.3, D + 0.05, 0.07), 0.02, "DarkWood", location=(0, -(D + 0.05) / 2, H + 0.185))]
+    for x in (-1, 1):
+        parts.append(chamfer_box("Jamb", (0.125, D, H + 0.01), 0.015, "DarkWood", location=(x * (W + 0.125) / 2, -D / 2, (H + 0.01) / 2)))
+        parts.append(chamfer_box("Plinth", (0.145, D + 0.03, 0.22), 0.015, "DarkWood", location=(x * (W + 0.125) / 2, -(D + 0.03) / 2, 0.11)))
+    export(join(parts, "DoorFrame"), "DoorFrame")
+
+    reset()
+    T = 0.05
+    parts = [chamfer_box("Leaf", (W, T, H), 0.012, "DarkWood", location=(W / 2, 0, H / 2))]
+    for z0, h in ((0.12, 0.62), (0.9, 1.1)):  # raised panels, two columns, short below / tall above, on both faces
+        for cx in (0.255, 0.695):
+            parts.append(chamfer_box("Panel", (0.34, T + 0.03, h), 0.02, "Wood", location=(cx, 0, z0 + h / 2)))
+    for side in (-1, 1):  # brass rose + knob on both faces
+        knob = lathe("Knob", [(0, 0.04, 0), (0.012, 0.04, 0), (0.016, 0.013, 0), (0.05, 0.013, 0),
+                              (0.058, 0.032, 0), (0.085, 0.03, 0)], ["Brass"], segments=8)
+        knob.rotation_euler = (math.radians(90 * side), 0, 0)  # +90: profile z -> -Y
+        knob.location = (W - 0.09, -side * T / 2, 1.0)
+        parts.append(knob)
+    export(join(parts, "DoorLeaf"), "DoorLeaf")
+
+
+def poster_frame():
+    # brass poster frame on the wall: outer 0.52 x 0.72, window 0.4 x 0.6 (exactly 2:3, Unity puts the poster canvas
+    # there: window = 0.7692 x 0.8333 of the model), 0.04 deep, back flat at y = 0, faces -Y, centered in x and z
+    reset()
+    frame = chamfer_box("PosterFrame", (0.52, 0.04, 0.72), 0.015, "Brass", location=(0, -0.02, 0))
+    bpy.ops.mesh.primitive_cube_add(size=1, location=(0, -0.02, 0))
+    hole = bpy.context.active_object
+    hole.scale = (0.4, 1, 0.6)
+    mod = frame.modifiers.new("cut", "BOOLEAN")
+    mod.operation, mod.object, mod.solver = "DIFFERENCE", hole, "EXACT"
+    bpy.context.view_layer.objects.active = frame
+    bpy.ops.object.modifier_apply(modifier=mod.name)
+    bpy.data.objects.remove(hole)
+    export(frame, "PosterFrame")
+
+
 ALL = dict(Cue=cue, Ball=ball, Pillar=pillar, Spikes=spikes, TimedSpikes=timed_spikes, Fan=fan, FanBlades=fan_blades,
            Booster=booster, Leg=leg, PortalBlue=lambda: portal("PortalBlue"), PortalOrange=lambda: portal("PortalOrange"),
            Bumper=bumper, Button=button, Manhole=manhole, Gate=lambda: wall_block("Gate"),
@@ -749,7 +941,8 @@ ALL = dict(Cue=cue, Ball=ball, Pillar=pillar, Spikes=spikes, TimedSpikes=timed_s
            PocketSide=pocket_side, PocketCorner=pocket_corner, Vortex=vortex, Cannon=cannon_parts,
            Penguin=penguin, PenguinZone=penguin_zone,
            WormJawUp=lambda: worm_jaw("WormJawUp", True), WormJawDown=lambda: worm_jaw("WormJawDown", False),
-           WormSegment=worm_segment, WormSand=worm_sand)
+           WormSegment=worm_segment, WormSand=worm_sand, BallTray=ball_tray, Armchair=armchair, CoffeeTable=coffee_table,
+           Desk=desk, DeskChair=desk_chair, Computer=computer, Door=door, PosterFrame=poster_frame)
 
 # names after "--" generate only those models: blender -b -P Blender/make_models.py -- PocketSide PocketCorner
 import sys

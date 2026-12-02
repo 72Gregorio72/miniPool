@@ -8,15 +8,16 @@ using UnityEngine.InputSystem.UI;
 using UnityEngine.Rendering;
 using UnityEngine.UI;
 
-// Home and level select drawn on a real table seen from above (GameManager.MenuTable): the home has the rack and the cue ball
-// beside the chosen item, the level select one real ball per level in an S (5 per row) with a live preview over the hovered one;
-// cue-ball skins and the results card. uGUI built in code: no prefabs, no scene setup.
+// The room is the menu (GameManager.MenuTable + the room, MenuView's cameras): the home sees it from 3/4 with the world's level
+// balls on the table, "Gioca" flies over the table to the level select (one real ball per level in an S, a live preview over
+// the hovered one), the skins are a tray on a side table, the cues the rack on the wall. Pause, settings, controls and results are hand-made prefabs (Resources/UI, Panel); the rest is uGUI built in code.
 // The canvas sits in front of the camera (Screen Space - Camera) so the 3D balls, placed between the two, draw over it.
 public partial class GameUI : MonoBehaviour
 {
     public Action<int> onPlay; // level index
     public Func<string, int, int, LevelBuilder.Level> onTable; // (level text, world, table theme) -> the menu table (GameManager.MenuTable)
     public Action onMenu, onHost, onHostPool, onHostNine; // onHostPool / onHostNine: online 8-ball / 9-ball (2 players, turns)
+    public Action onCommunity; // the community's levels (LevelEditor.ShowCommunity), on the PC
     public Action onCreate; // "Crea livelli": the user's levels (LevelEditor)
     public Action<string> onJoin; // join code
     public List<int> levels = new();
@@ -27,7 +28,7 @@ public partial class GameUI : MonoBehaviour
     Font TitleFont => view && view.skinName ? view.skinName.font : null; // the menu's slab font (Alfa Slab One)
     const float PlaneDistance = 0.3f, ModelDistance = 0.2f; // canvas and 3D icons, in front of the camera
 
-    enum Page { None, Home, Intro, Worlds, Levels, Skins, Cues, Pause, Settings, Controls, Pads, MyLevels, Editor, Community, Profile }
+    enum Page { None, Home, Worlds, Levels, Skins, Cues, Pause, Settings, Controls, Pads, MyLevels, Editor, Community, Profile, Social, Door }
     Page screen;
     public bool OnSettings => screen is Page.Settings or Page.Controls or Page.Pads;
     public bool OnMyLevels => screen == Page.MyLevels;
@@ -62,12 +63,11 @@ public partial class GameUI : MonoBehaviour
 
     // menu table: world shown (-1 = home), the home's cue ball and items, the level balls
     LevelBuilder.Level table;
-    int tableWorld, tableTheme, skinShift;
+    int tableWorld, tableTheme;
     string tableCustom; // the table text when it isn't PoolTable (the skin page's wider table)
+    readonly Dictionary<int, Vector3> tableSlots = new(); // level ball -> its place on the world's own menu table (empty = the prefab's LevelSlots)
     MenuView view; // hand-edited layout of home and level select (Resources/Menu/Menu.prefab, or the instance in the scene)
     Action[] homeActions;
-    Transform marker;
-    bool markerSnap;
     int homeSel;
 
     // level select
@@ -77,12 +77,13 @@ public partial class GameUI : MonoBehaviour
     readonly List<GameObject> spawned = new(); // level balls, line pieces, world cards: gone with Hide
     readonly Dictionary<int, Transform> pins = new(); // world map: open world -> its ball on the map
     int worldSel;
-    float introT; // "Gioca": seconds since the break shot
-    readonly Dictionary<int, Transform> skinBalls = new(); // skin index -> its ball on the vertical table
+    readonly Dictionary<int, Transform> skinBalls = new(); // skin index -> its ball in the tray, while the skin page is open
+    readonly Dictionary<int, Transform> trayBalls = new(); // skin index -> its ball in the tray (built with the menu table)
     static Material lineMat;
 
     // skins
     int skinShown;
+    float skinFloor; // height of the tray's felt the skin balls rest on
 
     void Awake()
     {
@@ -106,7 +107,7 @@ public partial class GameUI : MonoBehaviour
         scaler.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
         scaler.referenceResolution = new Vector2(1920, 1080);
         scaler.matchWidthOrHeight = 0.5f;
-        root = (RectTransform)go.transform;
+        root = screenRoot = (RectTransform)go.transform;
         toasts = Rect(root, Vector2.zero, Vector2.zero);
         hud = Rect(root, Vector2.zero, Vector2.zero);
         AwakeTouch();
@@ -114,7 +115,7 @@ public partial class GameUI : MonoBehaviour
             new GameObject("EventSystem", typeof(EventSystem), typeof(InputSystemUIInputModule)).transform.SetParent(transform);
         view = FindAnyObjectByType<MenuView>(FindObjectsInactive.Include);
         if (!view && Resources.Load<MenuView>("Menu/Menu") is { } prefab) view = Instantiate(prefab);
-        if (view) WireMenu();
+        if (view) { WireMenu(); WireRoom(); }
         else Debug.LogError("MiniPool: manca Resources/Menu/Menu.prefab (MiniPool > Crea prefab menu)");
     }
 
@@ -131,7 +132,6 @@ public partial class GameUI : MonoBehaviour
         });
         pop = null;
         popBall = null;
-        marker = null;
         mapCard = null;
         if (view)
         {
@@ -146,6 +146,7 @@ public partial class GameUI : MonoBehaviour
         pins.Clear();
         ClearPreviews();
         foreach (Transform c in root) if (c != toasts && c != hud) Destroy(c.gameObject);
+        if (screenRoot) root = screenRoot; // a page drawn on a screen in the room is gone with it
     }
 
     // ---------- single-player HUD (CueController) ----------
@@ -389,19 +390,38 @@ public partial class GameUI : MonoBehaviour
         if (theme < 0) theme = Mathf.Max(0, world) % Worlds.Themes.Length;
         if (table == null || !table.root || tableWorld != world || tableTheme != theme || tableCustom != custom)
         {
-            var text = custom ?? Resources.Load<TextAsset>("PoolTable")?.text ?? "";
+            bool own = false;
+            var text = custom ?? MenuView.TableText(Mathf.Max(0, world), out own) ?? "";
             tableWorld = world;
             tableTheme = theme;
             tableCustom = custom;
-            table = onTable?.Invoke(world < 0 ? text : text.Split("---")[0], Mathf.Max(0, world), theme);
+            table = onTable?.Invoke(world < 0 || own ? text : text.Split("---")[0], Mathf.Max(0, world), theme);
+            tableSlots.Clear();
+            if (table != null && own) // the world's own menu table (MenuView.TablePath): its balls 1-15 are where the level balls go
+            {
+                foreach (var b in table.balls)
+                {
+                    if (b.number is >= 1 and <= Worlds.LevelsPerWorld) tableSlots[b.number] = b.transform.position;
+                    Destroy(b.gameObject);
+                }
+                table.balls.Clear();
+            }
+            trayBalls.Clear();
+            if (table != null && view && custom == null) // the skin tray is part of the room: always there, not only on the skin page
+            {
+                view.SkinTray(table.root, BallArt.Skins.Length, Worlds.ThemeOf(Mathf.Max(0, world)), out var spots);
+                for (int i = 0; i < spots.Length; i++) trayBalls[i] = LevelBuilder.SpawnBall(0, spots[i], table.root).transform;
+                skinFloor = spots.Length > 0 ? spots[0].y - Ball.Radius * view.skinBallScale : 0; // bottom of the bowls
+            }
         }
+        PaintTray();
         Sfx.PlayMusic(screen == Page.Levels && world >= 0 ? world : -1); // the menu track, but a world's level select plays its world's
     }
 
     // the prefab's buttons get their actions once; its own camera only shows the layout while editing
     void WireMenu()
     {
-        if (view.view) view.view.enabled = false;
+        foreach (var c in new[] { view.view, view.homeView, view.skinView }) if (c) c.enabled = false;
         view.canvas.worldCamera = cam;
         foreach (var b in view.canvas.GetComponentsInChildren<Button>(true))
             if (!b.GetComponent<UiPress>()) b.gameObject.AddComponent<UiPress>();
@@ -409,7 +429,6 @@ public partial class GameUI : MonoBehaviour
         view.levels.gameObject.SetActive(false);
         if (view.worlds) view.worlds.gameObject.SetActive(false);
         if (view.skins) view.skins.gameObject.SetActive(false);
-        if (view.skinView) view.skinView.enabled = false;
         if (view.tableSkinButton && view.skinBackButton)
         {
             // "Stecche": a copy of the table button one step above it (made before any listener is added, so it has none)
@@ -422,15 +441,9 @@ public partial class GameUI : MonoBehaviour
         }
         if (view.skins) foreach (var t in view.skins.GetComponentsInChildren<Text>(true)) Outlined(t);
         Lang.Apply(view);
-        // the table under the skins is the online table skin itself: a click switches it to the next one
-        if (view.tableSkinButton) view.tableSkinButton.onClick.AddListener(() =>
-        {
-            Sfx.Play(Sfx.Kind.Click, 1);
-            GameManager.TableSkin = (GameManager.TableSkin + 1) % Worlds.Themes.Length;
-            ShowSkin(skinShown);
-        });
+        if (view.tableSkinButton) view.tableSkinButton.gameObject.SetActive(false); // the skins keep the room's own table (only "Stecche" copies it)
         if (view.skinBackButton) view.skinBackButton.onClick.AddListener(() => { Sfx.Play(Sfx.Kind.Click, 1); ShowHome(); });
-        homeActions = new Action[] { PlayIntro,() => ShowMultiplayer(null), () => onCreate?.Invoke(), ShowSkins, () => ShowSettings(ShowHome), Quit };
+        homeActions = new Action[] { () => ShowLevels(previewed),() => ShowMultiplayer(null), EnterDoor, ShowSkins, () => ShowSettings(ShowHome), Quit };
         for (int i = 0; i < view.homeItems.Length && i < homeActions.Length; i++)
         {
             int k = i;
@@ -453,24 +466,32 @@ public partial class GameUI : MonoBehaviour
         if (t) t.text = Lang.T(GameManager.Mode switch { Rules.Mode.Easy => "Modalità: facile", Rules.Mode.Hard => "Modalità: difficile", _ => "Modalità: normale" });
     }
 
-    /// <summary>Puts the camera where the menu prefab's camera is (position, rotation, field of view).</summary>
-    /// Cue page: in front of the room's cue rack, turning a little with the mouse; to and from it the camera glides.
+    // the menu camera's flight: from where it was to the page's camera (MenuView), eased, FlyTime seconds
+    UnityEngine.Object flyTo; // the camera (or the cue rack) it's flying to; null = the first pose: no flight
+    Vector3 flyPos;
+    Quaternion flyRot;
+    float flyFov, flyT = 1;
+    const float FlyTime = 1.2f;
+
+    /// <summary>Puts the camera on the menu page's pose (MenuView's cameras: home, levels, skins; the cue rack), flying there
+    /// when the page changes. Cue page: in front of the rack, turning a little with the mouse.</summary>
     public void PlaceMenuCamera(Camera c)
     {
         Vector3 pos;
         Quaternion rot;
         float fov;
-        if (screen == Page.Intro && view && view.view)
+        UnityEngine.Object to;
+        if (screen == Page.Door && view && view.doorHinge)
         {
-            // from the shot on: ease-in-back = a small pull back, then the dive toward the felt; ShowWorlds then eases out over the map
-            float u = Mathf.Clamp01(introT / IntroSwap), s = (IntroBack + 1) * u * u * u - IntroBack * u * u;
-            var from = view.view.transform;
-            var (r, f) = MenuPose(view.view, c.aspect);
-            c.transform.SetPositionAndRotation(from.position + from.forward * IntroDive * s, r);
-            c.fieldOfView = f;
-            return;
+            DoorPose(c, out pos, out rot, out fov);
+            to = view.doorHinge;
         }
-        if (screen == Page.Cues && rack)
+        else if (OnRoomScreen)
+        {
+            SurfacePose(root, c, out pos, out rot, out fov);
+            to = root;
+        }
+        else if (screen == Page.Cues && rack)
         {
             fov = RackFov;
             float d = (LevelBuilder.RackCueLength / 2 + 1.5f) / Mathf.Tan(fov * 0.5f * Mathf.Deg2Rad);
@@ -478,58 +499,64 @@ public partial class GameUI : MonoBehaviour
             var m = Mouse.current != null ? Mouse.current.position.ReadValue() / new Vector2(Screen.width, Screen.height) - Vector2.one * 0.5f : Vector2.zero;
             pos = rack.position + rack.forward * d;
             rot = Quaternion.LookRotation(-rack.forward) * Quaternion.Euler(-m.y * 8, m.x * 14, 0);
+            to = rack;
         }
         else
         {
-            var from = !view ? null : screen == Page.Skins && view.skinView ? view.skinView : view.view;
+            var from = !view ? null : screen switch
+            {
+                Page.Levels or Page.Worlds => view.view,
+                Page.Skins => view.skinView,
+                _ => view.homeView, // home, and the pages over it (multiplayer, settings, the user's levels...)
+            };
+            if (!from) from = view ? view.view : null;
             if (!from) return;
             pos = from.transform.position;
-            if (screen == Page.Skins) pos.z += skinShift; // the wider skin table's center (MenuView.SkinTable)
             (rot, fov) = MenuPose(from, c.aspect);
+            if (screen == Page.Skins && view.skinSpot) // straight down on the tray, as far as the prefab's camera; the first row (far side) on top
+            {
+                pos = view.skinSpot.position + Vector3.up * Vector3.Distance(pos, view.skinSpot.position);
+                rot = Quaternion.LookRotation(Vector3.down, view.skinSpot.forward);
+            }
             if (screen == Page.Worlds && worldSel >= 0) (pos, rot) = Portrait // flies from city to city
                 ? WorldMap.CameraOn(worldSel, pos, rot, fov, c.aspect, 0, mapCard && pop && mapCard.parent is RectTransform p ? (pop.rect.height * MapCardScale + 2 * MapCardMargin) / p.rect.height : 0)
                 : WorldMap.CameraOn(worldSel, pos, rot, fov, c.aspect);
+            to = from;
         }
-        float k = glideUntil > Time.unscaledTime || screen is Page.Cues or Page.Worlds ? 1 - Mathf.Exp((screen == Page.Worlds ? -3 : -6) * Time.unscaledDeltaTime) : 1;
-        c.transform.SetPositionAndRotation(Vector3.Lerp(c.transform.position, pos, k), Quaternion.Slerp(c.transform.rotation, rot, k));
-        c.fieldOfView = Mathf.Lerp(c.fieldOfView, fov, k);
+        if (to != flyTo)
+        {
+            flyT = flyTo ? 0 : 1;
+            flyTo = to;
+            flyPos = c.transform.position;
+            flyRot = c.transform.rotation;
+            flyFov = c.fieldOfView;
+        }
+        flyT = Mathf.Min(1, flyT + Time.unscaledDeltaTime / FlyTime);
+        float e = flyT * flyT * flyT * (flyT * (6 * flyT - 15) + 10); // smootherstep: leaves and lands softly
+        c.transform.SetPositionAndRotation(Vector3.LerpUnclamped(flyPos, pos, e), Quaternion.Slerp(flyRot, rot, e));
+        c.fieldOfView = Mathf.Lerp(flyFov, fov, e);
+    }
+
+    // the world the home shows: the one of the last level played (or chosen), else the first
+    int HomeWorld()
+    {
+        if (previewed == 0) previewed = PlayerPrefs.GetInt(GameManager.LastLevelKey, 0);
+        if (levels.Count > 0 && (!levels.Contains(previewed) && !Worlds.IsSecret(previewed) || !Open(previewed))) previewed = levels.Last(Open);
+        return Worlds.WorldOf(Mathf.Max(1, previewed));
     }
 
     public void ShowHome()
     {
+        if (GameManager.Away(GameManager.MenuScene, g => g.Ui.ShowHome())) return;
         Hide();
         screen = Page.Home;
-        if (previewed == 0 && levels.Count > 0) previewed = levels[0];
-        ShowTable(-1);
+        int world = HomeWorld();
+        ShowTable(world); // the world's room and table, its level balls on it
         if (!view) return;
-        var cue = table?.balls.FirstOrDefault(b => b && b.number == 0);
-        if (cue)
-        {
-            marker = cue.transform;
-            markerSnap = true;
-            foreach (var r in cue.GetComponentsInChildren<Renderer>()) r.sharedMaterial = BallArt.CueMaterial(BallArt.SelectedSkin);
-        }
+        LevelBalls(world);
         view.home.gameObject.SetActive(true);
         HomeSelect(Mathf.Clamp(homeSel, 0, homeActions.Length - 1));
         ProfileButton(); // GameUI.Profile.cs: not a homeItem, the prefab's order stays
-    }
-
-    // intro: seconds to the map, how far the camera dives toward the felt, how much it pulls back first (ease-in-back), cue speed
-    const float IntroSwap = 1.1f, IntroDive = 7, IntroBack = 2.5f, IntroSpeed = 38;
-
-    // "Gioca": the home's cue ball breaks the rack for real (PoolPhysics), the camera flies up, then down onto the world map
-    void PlayIntro()
-    {
-        var cue = table?.balls.FirstOrDefault(b => b && b.number == 0);
-        var apex = table?.balls.Where(b => b && b.number != 0).OrderBy(b => b.transform.position.x).FirstOrDefault(); // the rack grows toward +x
-        if (!cue || !apex || !view || levels.Count == 0) { ShowWorlds(); return; }
-        screen = Page.Intro;
-        marker = null;
-        view.home.gameObject.SetActive(false);
-        introT = 0;
-        var dir = apex.transform.position - cue.transform.position;
-        dir.y = 0;
-        PoolPhysics.Shoot(cue, dir.normalized, IntroSpeed, 0, 0.2f);
     }
 
     Text ItemLabel(int i) => i < view.homeItems.Length && view.homeItems[i] ? view.homeItems[i].GetComponentInChildren<Text>() : null;
@@ -555,19 +582,56 @@ public partial class GameUI : MonoBehaviour
     {
         Hide();
         screen = Page.Pause;
-        var t = Worlds.ThemeOf(0);
-        var dimmer = Box(root, new Color(0, 0, 0, 0.45f), Vector2.zero, Vector2.zero, null);
-        var felt = TablePanel(dimmer, Vector2.zero, new Vector2(640, 720), t);
-        pop = (RectTransform)felt.parent;
+        var p = Panel<PausePanel>("Pause", Worlds.ThemeOf(0));
+        pop = p.card;
         popT = 0;
-        Plaque(pop, "PAUSA", new Vector2(0, 360), t);
-        // each item is a ball, the house takes you out of the level
-        var items = new List<(string, int, Action)> { ("Riprendi", 1, resume) };
-        if (restart != null) items.Add(("Ricomincia", 2, restart)); // online: no restart
-        items.Add(("Impostazioni", 3, () => ShowSettings(() => ShowPause(resume, restart, levelsMenu, menuLabel))));
-        items.Add((menuLabel, -1, levelsMenu));
-        for (int i = 0; i < items.Count; i++)
-            BallBtn(felt, items[i].Item1, items[i].Item2, new Vector2(0, 150 - i * 105), new Vector2(420, 84), items[i].Item3);
+        Click(p.resume, resume);
+        if (restart != null) Click(p.restart, restart);
+        else p.restart.gameObject.SetActive(false); // online: no restart
+        Click(p.settings, () => ShowSettings(() => ShowPause(resume, restart, levelsMenu, menuLabel)));
+        Click(p.menu, levelsMenu);
+        p.menu.GetComponentInChildren<Text>().text = Lang.T(menuLabel);
+        Balls(p);
+    }
+
+    // ---------- hand-made panels (Resources/UI, UiPanels: the layout is the prefab's, the code fills and wires it) ----------
+
+    /// <summary>A copy of the scene's panel (or Resources/UI/<name>.prefab) on the canvas (gone with Hide): Italian texts translated, theme colors
+    /// (UiTheme) applied, buttons with their press feel. Call Balls once its UiBall numbers are final.</summary>
+    T Panel<T>(string name, Worlds.Theme theme) where T : Component
+    {
+        // the copy in this scene (a UiTemplates canvas) if there is one, else the prefab
+        var src = FindObjectsByType<T>(FindObjectsInactive.Include).FirstOrDefault(x => !x.transform.IsChildOf(root));
+        var p = Instantiate(src ? src : Resources.Load<T>("UI/" + name), root, false);
+        p.gameObject.SetActive(true);
+        Lang.Apply(p);
+        UiTheme.Apply(p, theme);
+        foreach (var b in p.GetComponentsInChildren<Button>(true))
+            if (!b.GetComponent<UiPress>()) b.gameObject.AddComponent<UiPress>();
+        return p;
+    }
+
+    static void Click(Button b, Action a) => b.onClick.AddListener(() => { Sfx.Play(Sfx.Kind.Click, 1); a(); });
+
+    // the panel's UiBall spots get their 3D ball (a house icon for -1); inside a button it grows and rolls under the mouse
+    void Balls(Component panel)
+    {
+        Canvas.ForceUpdateCanvases(); // layout groups placed now: the balls don't jump on the first frame
+        foreach (var u in panel.GetComponentsInChildren<UiBall>(true))
+        {
+            var img = u.GetComponent<Image>();
+            if (u.number < 0)
+            {
+                img.sprite = Icon("home");
+                img.color = Ink;
+                img.preserveAspect = true;
+                continue;
+            }
+            img.enabled = false;
+            var m = AddModel((RectTransform)u.transform, BallArt.Material(u.number));
+            m.spin = u.spin;
+            if (u.GetComponentInParent<Button>() is { } b) BallFeel(b, m);
+        }
     }
 
     Action settingsBack;
@@ -590,40 +654,58 @@ public partial class GameUI : MonoBehaviour
     {
         Hide();
         screen = Page.Settings;
-        var t = Worlds.ThemeOf(0);
-        var dimmer = Box(root, new Color(0, 0, 0, 0.55f), Vector2.zero, Vector2.zero, null);
-        var c = TablePanel(dimmer, Vector2.zero, new Vector2(1240, 900), t);
-        Plaque(c.parent, "IMPOSTAZIONI", new Vector2(0, 450), t);
+        var p = Panel<SettingsPanel>("Settings", Worlds.ThemeOf(0));
         static float Step(float v, float d, float lo, float hi) => Mathf.Clamp(Mathf.Round((v + d) * 100) / 100, lo, hi);
-        float y = 300;
-        SliderRow(c, y, "Volume", GameManager.Volume, v => GameManager.Volume = v);
-        SliderRow(c, y -= 85, "Musica", Sfx.Music, v => Sfx.Music = v);
-        Row(c, y -= 85, "Sensibilità camera", $"×{GameManager.Sensitivity:0.00}", d => GameManager.Sensitivity = Step(GameManager.Sensitivity, d * 0.25f, 0.25f, 3));
-        Row(c, y -= 85, "Lingua", Lang.English ? "English" : "Italiano", _ =>
+        Slide(p.volume, p.volumeValue, GameManager.Volume, v => GameManager.Volume = v);
+        Slide(p.music, p.musicValue, Sfx.Music, v => Sfx.Music = v);
+        StepRow(p.sensitivity, $"×{GameManager.Sensitivity:0.00}", d => GameManager.Sensitivity = Step(GameManager.Sensitivity, d * 0.25f, 0.25f, 3));
+        StepRow(p.language, Lang.English ? "English" : "Italiano", _ =>
         {
             Lang.English = !Lang.English;
             Lang.Apply(view); // the menu prefab's texts; the rest is built again when shown
         });
-        Row(c, y -= 85, "Pulsanti touch", TouchSetting switch { 1 => "Sempre", 2 => "Mai", _ => "Auto" }, d => TouchSetting = (TouchSetting + d + 3) % 3);
-        if (!Application.isMobilePlatform)
+        StepRow(p.touch, TouchSetting switch { 1 => "Sempre", 2 => "Mai", _ => "Auto" }, d => TouchSetting = (TouchSetting + d + 3) % 3);
+        bool pc = !Application.isMobilePlatform;
+        var res = Resolutions();
+        p.fullscreen.row.SetActive(pc);
+        p.resolution.row.SetActive(pc && res.Count > 0);
+        p.controls.gameObject.SetActive(pc);
+        if (pc)
         {
-            Row(c, y -= 85, "Schermo intero", fullscreen ? "Sì" : "No", _ =>
+            StepRow(p.fullscreen, fullscreen ? "Sì" : "No", _ =>
             {
                 fullscreen = !fullscreen;
                 Screen.fullScreen = fullscreen;
             });
-            var res = Resolutions();
             if (res.Count > 0)
-                Row(c, y -= 85, "Risoluzione", $"{res[resIndex].x} × {res[resIndex].y}", d =>
+                StepRow(p.resolution, $"{res[resIndex].x} × {res[resIndex].y}", d =>
                 {
                     resIndex = (resIndex + d + res.Count) % res.Count;
                     Screen.SetResolution(res[resIndex].x, res[resIndex].y, fullscreen ? FullScreenMode.FullScreenWindow : FullScreenMode.Windowed);
                 });
+            Click(p.controls, ShowControls);
         }
-        bool pc = !Application.isMobilePlatform;
-        if (pc) BallBtn(c, "Comandi", 7, new Vector2(-380, -320), new Vector2(300, 76), ShowControls);
-        BallBtn(c, "Disponi pulsanti", 5, new Vector2(pc ? 0 : -170, -320), new Vector2(330, 76), ShowPads);
-        BallBtn(c, "Indietro", 0, new Vector2(pc ? 380 : 170, -320), new Vector2(300, 76), CloseSettings);
+        Click(p.pads, ShowPads);
+        Click(p.back, CloseSettings);
+        Balls(p);
+    }
+
+    // a uGUI Slider of the settings: value 0..1 = its normalizedValue (range and steps are the prefab's), the percentage beside it
+    void Slide(Slider s, Text pct, float value, Action<float> set)
+    {
+        void Show() { if (pct) pct.text = $"{Mathf.RoundToInt(s.normalizedValue * 100)}%"; }
+        s.SetValueWithoutNotify(Mathf.Lerp(s.minValue, s.maxValue, value));
+        Show();
+        s.onValueChanged.AddListener(_ => { set(s.normalizedValue); Show(); });
+        On(s.gameObject, EventTriggerType.PointerUp, _ => Sfx.Play(Sfx.Kind.Click, 1));
+    }
+
+    // ‹ value ›: change gets -1 / +1, then the page is built again with the new value
+    void StepRow(Stepper s, string value, Action<int> change)
+    {
+        s.value.text = Lang.T(value);
+        Click(s.prev, () => { change(-1); BuildSettings(); });
+        Click(s.next, () => { change(1); BuildSettings(); });
     }
 
     // ---------- controls (rebindable keys, Keys) ----------
@@ -639,40 +721,24 @@ public partial class GameUI : MonoBehaviour
         Hide();
         screen = Page.Controls;
         var t = Worlds.ThemeOf(0);
-        var dimmer = Box(root, new Color(0, 0, 0, 0.55f), Vector2.zero, Vector2.zero, null);
-        var c = TablePanel(dimmer, Vector2.zero, new Vector2(1240, 900), t);
-        Plaque(c.parent, "COMANDI", new Vector2(0, 450), t);
+        var p = Panel<ControlsPanel>("Controls", t);
         var acts = (Keys.Act[])Enum.GetValues(typeof(Keys.Act));
-        int perCol = (acts.Length + 1) / 2;
         for (int i = 0; i < acts.Length; i++)
         {
             var a = acts[i];
-            // a row = a dark strip in the felt, the name 22 units from its left edge, then the key cap and the gamepad button cap
-            const float RowW = 580, Cap = 170, PadCap = 96;
-            float x = i < perCol ? -298 : 298, y = 280 - i % perCol * 80;
-            var row = Box(c, new Color(0, 0, 0, 0.2f), new Vector2(x, y), new Vector2(RowW, 68), round);
-            row.GetComponent<Image>().pixelsPerUnitMultiplier = 2;
-            Shrink(Label(row, Keys.Names[(int)a], 28, Cream, new Vector2(-RowW / 2 + 22, 0), new Vector2(10, 50), TextAnchor.MiddleLeft, true, true), RowW - Cap - PadCap - 22 - 16 - 16, 16);
+            var row = i == 0 ? p.row : Instantiate(p.row, p.row.transform.parent); // the model, copied in its layout group
+            row.label.text = Lang.T(Keys.Names[(int)a]);
             bool keyWait = rebinding == a && !rebindPad, padWait = rebinding == a && rebindPad;
-            var b = Btn(row, keyWait ? "Premi un tasto…" : Keys.KeyName(a), keyWait ? t.accent : Cream, Ink, new Vector2(RowW / 2 - 8 - PadCap - 8 - Cap / 2, 0), new Vector2(Cap, 54), () =>
-            {
-                rebinding = a;
-                rebindPad = false;
-                ShowControls();
-            }, round);
-            Shrink(b.GetComponentInChildren<Text>(), Cap - 24, 12);
-            var pb = Btn(row, padWait ? "…" : GamepadInput.Name(Keys.GetPad(a)), padWait ? t.accent : Cream, Ink, new Vector2(RowW / 2 - 8 - PadCap / 2, 0), new Vector2(PadCap, 54), () =>
-            {
-                rebinding = a;
-                rebindPad = true;
-                ShowControls();
-            }, round);
-            Shrink(pb.GetComponentInChildren<Text>(), PadCap - 16, 12);
+            row.key.GetComponentInChildren<Text>().text = keyWait ? Lang.T("Premi un tasto…") : Lang.T(Keys.KeyName(a));
+            row.pad.GetComponentInChildren<Text>().text = padWait ? "…" : Lang.T(GamepadInput.Name(Keys.GetPad(a)));
+            if (keyWait) row.key.image.color = t.accent;
+            if (padWait) row.pad.image.color = t.accent;
+            Click(row.key, () => { rebinding = a; rebindPad = false; ShowControls(); });
+            Click(row.pad, () => { rebinding = a; rebindPad = true; ShowControls(); });
         }
-        Label(c, "Tastiera a sinistra, controller a destra: clic e premi quello nuovo (Esc / B annulla).  Mouse, Esc, il volo libero (WASD, Q / E), levette, grilletti, B e Start non cambiano.", 22,
-            new Color(Cream.r, Cream.g, Cream.b, 0.8f), new Vector2(0, -225), new Vector2(1100, 40), shadow: true);
-        BallBtn(c, "Predefiniti", 9, new Vector2(-170, -320), new Vector2(300, 76), () => { Keys.Reset(); rebinding = null; ShowControls(); });
-        BallBtn(c, "Indietro", 0, new Vector2(170, -320), new Vector2(300, 76), () => { rebinding = null; BuildSettings(); });
+        Click(p.defaults, () => { Keys.Reset(); rebinding = null; ShowControls(); });
+        Click(p.back, () => { rebinding = null; BuildSettings(); });
+        Balls(p);
     }
 
     // Controls page, every frame: the key pressed for the action waiting for one (a key already used swaps with it)
@@ -712,57 +778,6 @@ public partial class GameUI : MonoBehaviour
         settingsBack();
     }
 
-    // name on the left, a slider where the arrows and the value go: a groove in the felt, filled with the accent, an ivory
-    // knob with its edge; touch or drag anywhere on it, 5% steps, the percentage on the right; a click sound when let go
-    void SliderRow(Transform parent, float y, string name, float value, Action<float> set)
-    {
-        const float W = 400, X = 250;
-        var accent = Worlds.ThemeOf(0).accent;
-        Label(parent, name, 38, Cream, new Vector2(-500, y), new Vector2(460, 60), TextAnchor.MiddleLeft, true, true, TitleFont);
-        var groove = Box(parent, new Color(0, 0, 0, 0.35f), new Vector2(X, y), new Vector2(W + 16, 24), round);
-        groove.GetComponent<Image>().pixelsPerUnitMultiplier = 2.4f; // rounded ends, not a blob
-        var fill = Box(groove, accent, Vector2.zero, Vector2.zero, round);
-        fill.GetComponent<Image>().pixelsPerUnitMultiplier = 2.8f;
-        var knob = Box(groove, Cream, Vector2.zero, Vector2.one * 46, circle);
-        var edge = knob.gameObject.AddComponent<Shadow>();
-        edge.useGraphicAlpha = false;
-        edge.effectColor = Color.Lerp(Cream, Color.black, 0.45f);
-        edge.effectDistance = new Vector2(0, -UiPress.Edge);
-        var pct = Label(parent, "", 32, Cream, new Vector2(X + W / 2 + 80, y), new Vector2(110, 50), bold: true, shadow: true);
-        void Show(float v)
-        {
-            fill.anchorMin = new Vector2(0, 0);
-            fill.anchorMax = new Vector2(v, 1);
-            fill.offsetMin = new Vector2(4, 4);
-            fill.offsetMax = new Vector2(v > 0 ? 0 : 4, -4);
-            knob.anchorMin = knob.anchorMax = new Vector2(v, 0.5f);
-            knob.anchoredPosition = Vector2.zero;
-            pct.text = $"{Mathf.RoundToInt(v * 100)}%";
-        }
-        Show(value);
-        var hit = Box(parent, Color.clear, new Vector2(X, y), new Vector2(W + 70, 76), null).GetComponent<Image>();
-        hit.raycastTarget = true;
-        Action<PointerEventData> at = d =>
-        {
-            float v = Mathf.Round(Mathf.Clamp01(Local(groove, d).x / W + 0.5f) * 20) / 20;
-            value = v;
-            set(v);
-            Show(v);
-        };
-        On(hit.gameObject, EventTriggerType.PointerDown, at);
-        On(hit.gameObject, EventTriggerType.Drag, at);
-        On(hit.gameObject, EventTriggerType.PointerUp, _ => Sfx.Play(Sfx.Kind.Click, 1));
-        PadSlider(hit.gameObject, knob, () => value, v => { value = v; set(v); Show(v); });
-    }
-
-    // a one-line label made smaller (down to min) until it is at most `width` wide
-    static Text Shrink(Text t, float width, int min)
-    {
-        t.horizontalOverflow = HorizontalWrapMode.Overflow;
-        while (t.preferredWidth > width && t.fontSize > min) t.fontSize--;
-        return t;
-    }
-
     // a label that shrinks (down to min) instead of spilling out of its box
     static Text Fit(Text t, int min)
     {
@@ -773,31 +788,6 @@ public partial class GameUI : MonoBehaviour
         t.verticalOverflow = VerticalWrapMode.Truncate; // too tall for one line = smaller, not two lines
         t.rectTransform.sizeDelta = new Vector2(t.rectTransform.sizeDelta.x, t.fontSize * 1.3f);
         return t;
-    }
-
-    // name on the left, value between two cue-ball arrows (change gets -1 / +1), then the page is rebuilt with the new value;
-    // meter >= 0: the value is a row of ten balls, lit up to meter (0..1)
-    void Row(Transform parent, float y, string name, string value, Action<int> change, float meter = -1)
-    {
-        Label(parent, name, 38, Cream, new Vector2(-500, y), new Vector2(460, 60), TextAnchor.MiddleLeft, true, true, TitleFont);
-        CueArrow(parent, "‹", new Vector2(40, y), () => { change(-1); BuildSettings(); });
-        if (meter < 0) Label(parent, value, 38, Cream, new Vector2(270, y), new Vector2(340, 60), bold: true, shadow: true);
-        else
-            for (int i = 0, lit = Mathf.RoundToInt(meter * 10); i < 10; i++)
-            {
-                var at = new Vector2(270 + (i - 4.5f) * 34, y);
-                Box(parent, new Color(0, 0, 0, 0.3f), at + new Vector2(2, -3), Vector2.one * 30, circle); // shadow / empty slot on the felt
-                if (i >= lit) continue;
-                var ball = Box(parent, BallArt.ColorOf(i + 1), at, Vector2.one * 30, circle);
-                Box(ball, White, Vector2.zero, Vector2.one * 13, circle);
-            }
-        CueArrow(parent, "›", new Vector2(500, y), () => { change(1); BuildSettings(); });
-    }
-
-    void CueArrow(Transform parent, string s, Vector2 pos, Action click)
-    {
-        var b = Btn(parent, s, Cream, Ink, pos, new Vector2(64, 64), click, circle);
-        b.GetComponentInChildren<Text>().fontSize = 46;
     }
 
     static void Quit()
@@ -917,6 +907,7 @@ public partial class GameUI : MonoBehaviour
 
     public void ShowLevels(int select)
     {
+        if (GameManager.Away(GameManager.MenuScene, g => g.Ui.ShowLevels(select))) return;
         if (levels.Count == 0)
         {
             Hide();
@@ -952,8 +943,16 @@ public partial class GameUI : MonoBehaviour
         }
         Arrow(view.prevWorld, world > 0, world - 1);
         Arrow(view.nextWorld, world < maxWorld && WorldOpen(world + 1), world + 1);
-        if (table == null) return;
+        LevelBalls(world);
+        ReplayButton();
+    }
 
+    // the world's 15 balls on the prefab's slots (an S by default), a line joining them in order, then the secret one;
+    // open ones go in `icons` (the level select hovers them), locked or missing ones are dark
+    void LevelBalls(int world)
+    {
+        if (table == null) return;
+        var theme = Worlds.ThemeOf(world);
         if (!lineMat) lineMat = new Material(Shader.Find("Universal Render Pipeline/Unlit"));
         lineMat.color = Color.Lerp(theme.felt, view.lineColor, view.lineMix);
         Vector3 prev = default;
@@ -979,7 +978,6 @@ public partial class GameUI : MonoBehaviour
             if (GameManager.Crown(lv)) CrownHull(ball);
         }
         SecretBall(world);
-        ReplayButton();
     }
 
     // flat strip on the felt between two balls
@@ -1003,13 +1001,28 @@ public partial class GameUI : MonoBehaviour
         b.GetComponentInChildren<Text>().fontSize = 56;
     }
 
-    // the selected level gets the popup: the prefab's card above its ball with the level turning live, its name and record
+    // hover / arrows only choose the ball (it grows); the popup waits for a click (Preview)
     void Select(int lv)
     {
-        if (lv == selected || !icons.TryGetValue(lv, out var ball)) return;
+        if (lv == selected || !icons.ContainsKey(lv)) return;
         selected = previewed = lv;
+        ClosePreview();
+    }
+
+    void ClosePreview()
+    {
         ClearPreviews();
-        if (!view.popup) return;
+        if (view.popup) view.popup.gameObject.SetActive(false);
+        pop = null;
+        popBall = null;
+    }
+
+    // the chosen level gets the popup: the prefab's card above its ball with the level turning live, its name and record
+    void Preview()
+    {
+        int lv = selected;
+        if (!icons.TryGetValue(lv, out var ball) || !view.popup) return;
+        ClearPreviews();
         view.popup.gameObject.SetActive(true);
         if (view.popupPreview) view.popupPreview.texture = PiecePreview(Resources.Load<TextAsset>($"Levels/level{lv:00}").text, 0);
         if (view.popupName) view.popupName.text = Worlds.IsSecret(lv) ? Lang.T("LIVELLO SEGRETO") : string.Format(Lang.T(view.nameFormat), Worlds.BallOf(lv));
@@ -1035,32 +1048,38 @@ public partial class GameUI : MonoBehaviour
 
     void ShowSkins() => ShowSkin(BallArt.SelectedSkin);
 
-    // the table turned upright (the prefab's skin camera), one cue ball per skin in rows and columns on it:
-    // locked ones dark, the one in use with a gold ring; hover shows the name, a click on an open one uses it
-    // the table is the online table skin (GameManager.TableSkin), its button switches it in place; the room stays world 1's
+    // the side table of the room (MenuView.skinSpot, its camera skinView) with a tray holding one cue ball per skin:
+    // locked ones dark, the one in use with a gold ring; hover shows the name, a click on an open one uses it.
+    // The room's table stays as it is, the level balls on it
     void ShowSkin(int s)
     {
         Hide();
         screen = Page.Skins;
         int n = BallArt.Skins.Length;
         if (!view || !view.skins) return;
-        ShowTable(0, GameManager.TableSkin, view.SkinTable(n, out skinShift)); // widened so every skin fits on the felt
+        int world = HomeWorld();
+        ShowTable(world);
         if (table == null) return;
+        LevelBalls(world);
         view.skins.gameObject.SetActive(true);
-        if (view.tableSkinButton && view.tableSkinButton.GetComponentInChildren<Text>() is { } label)
-            label.text = Lang.T("Tavolo: " + Worlds.Themes[GameManager.TableSkin].name);
-        for (int i = 0; i < n; i++)
-        {
-            var ball = LevelBuilder.SpawnBall(0, view.SkinSpot(i, n, table.bounds.center), table.root).transform;
-            spawned.Add(ball.gameObject);
-            ball.localScale = Vector3.one * view.skinBallScale;
-            var mat = BallArt.Unlocked(i) ? BallArt.CueMaterial(i) : Dim(-1 - i, BallArt.CueMaterial(i), 0.08f);
-            foreach (var r in ball.GetComponentsInChildren<Renderer>()) r.sharedMaterial = mat;
-            if (i == BallArt.SelectedSkin) CrownHull(ball);
-            skinBalls[i] = ball;
-        }
+        foreach (var (i, ball) in trayBalls) skinBalls[i] = ball;
         SkinInfo(s);
         Wallet();
+    }
+
+    // the tray's balls as they are now: locked ones dark, the one in use with a thin gold outline, back to their size
+    void PaintTray()
+    {
+        foreach (var (i, ball) in trayBalls)
+        {
+            if (!ball) continue;
+            ball.localScale = Vector3.one * view.skinBallScale;
+            ball.position = new Vector3(ball.position.x, skinFloor + Ball.Radius * view.skinBallScale, ball.position.z);
+            var mat = BallArt.Unlocked(i) ? BallArt.CueMaterial(i) : Dim(-1 - i, BallArt.CueMaterial(i), 0.08f);
+            if (ball.Find("Crown") is { } old) DestroyImmediate(old.gameObject);
+            foreach (var r in ball.GetComponentsInChildren<Renderer>()) r.sharedMaterial = mat;
+            if (i == BallArt.SelectedSkin) CrownHull(ball, true);
+        }
     }
 
     void SkinInfo(int s)
@@ -1077,18 +1096,17 @@ public partial class GameUI : MonoBehaviour
     // ---------- cue skins ----------
 
     const float RackFov = 60;
-    Transform rack;                              // the room's "CueRack" (LevelBuilder.Room): child k = cue skin k
+    Transform rack;                              // the room's "CueRack" (LevelBuilder.Room, or MenuView.room): child k = cue skin k
     int cueShown;
     Text cueName, cueState, cueStats;
-    float glideUntil;                            // the menu camera glides (not snaps) until then: to and from the rack
 
     // the room is the menu: the camera turns to the rack on the wall, the chosen cue slides out, a click uses an open one
     void ShowCues()
     {
         Hide();
         screen = Page.Cues;
-        glideUntil = Time.unscaledTime + 1.5f;
-        rack = table?.root ? table.root.Find("CueRack") : null;
+        var room = view && view.room ? view.room : table?.root;
+        rack = room ? LevelBuilder.FindDeep(room, "CueRack") : null;
         var full = Rect(root, Vector2.zero, Vector2.zero);
         var f = view && view.skinName ? view.skinName.font : null;
         Label(Corner(full, new Vector2(0, 1)), "STECCHE", 90, White, new Vector2(90, -110), new Vector2(1000, 110), TextAnchor.MiddleLeft, true, true, f);
@@ -1113,11 +1131,7 @@ public partial class GameUI : MonoBehaviour
         cueStats.text = Lang.T($"Forza {Pct(k.power)}%   ·   Effetto {Pct(k.spin)}%   ·   Controllo {Pct(k.control)}%");
     }
 
-    void LeaveCues()
-    {
-        glideUntil = Time.unscaledTime + 1.5f;
-        ShowSkins();
-    }
+    void LeaveCues() => ShowSkins();
 
     // the rack cue under the mouse: its column on screen, one rack slot wide
     int HoveredCue()
@@ -1143,6 +1157,7 @@ public partial class GameUI : MonoBehaviour
     public void ShowMultiplayer(string status)
     {
         Hide();
+        OnPc(0);
         var full = Rect(root, Vector2.zero, Vector2.zero);
         Box(full, new Color(0, 0, 0, 0.35f), Vector2.zero, Vector2.zero, null);
         var top = Corner(full, new Vector2(0, 1));
@@ -1168,6 +1183,8 @@ public partial class GameUI : MonoBehaviour
         string option, Action changeOption)
     {
         Hide();
+        OnPc(0);
+        if (host && !string.IsNullOrEmpty(code) && pendingInvites.Count > 0) SendInvites(code);
         var full = Rect(root, Vector2.zero, Vector2.zero);
         Box(full, new Color(0, 0, 0, 0.35f), Vector2.zero, Vector2.zero, null);
         var top = Corner(full, new Vector2(0, 1));
@@ -1356,112 +1373,34 @@ public partial class GameUI : MonoBehaviour
     {
         Hide();
         var theme = Worlds.ThemeOf(Worlds.WorldOf(level));
-        var dimmer = Box(root, new Color(0, 0, 0, 0.45f), Vector2.zero, Vector2.zero, null);
-        const float w = 900, h = 640;
-        var card = TablePanel(dimmer, new Vector2(0, -20), new Vector2(w, h), theme);
-        pop = (RectTransform)card.parent;
+        var p = Panel<ResultsPanel>("Results", theme);
+        pop = p.card;
         popT = 0;
-
-        // the level's ball rests on the top rail
-        var ball = Rect(pop, new Vector2(0, h / 2), Vector2.one * 150);
-        AddModel(ball, BallArt.Material(Worlds.BallOf(level))).spin = true;
-        if (Rules.Crown(shots, par)) CrownOutline(ball);
-        Plaque(card, "IN BUCA!", new Vector2(0, 170), theme, 52);
-
-        var stats = new[]
-        {
-            (par > 0 ? $"Tiri (corona: {par})" : "Tiri", shots.ToString()), ("Vite usate", lives.ToString()), ("Tentativi", attempts.ToString()),
-            ("Tempo", $"{(int)seconds / 60}:{(int)seconds % 60:00}"),
-        };
-        for (int i = 0; i < stats.Length; i++)
-        {
-            var x = (i - (stats.Length - 1) / 2f) * 190f;
-            Box(card, lives > 0 && i == 1 ? theme.darkWood : theme.cushion, new Vector2(x, 20), new Vector2(176, 140));
-            Label(card, stats[i].Item2, 56, lives > 0 && i == 1 ? theme.accent : Cream, new Vector2(x, 42), new Vector2(176, 80), bold: true, shadow: true, f: TitleFont);
-            Fit(Label(card, stats[i].Item1, 21, new Color(Cream.r, Cream.g, Cream.b, 0.8f), new Vector2(x, -20), new Vector2(160, 36)), 14);
-        }
-
-        if (!string.IsNullOrEmpty(note)) Label(card, note, 26, theme.accent, new Vector2(0, -122), new Vector2(w, 60), bold: true, shadow: true);
-
+        p.ball.number = Worlds.BallOf(level);
+        p.shotsLabel.text = Lang.T(par > 0 ? $"Tiri (corona: {par})" : "Tiri");
+        p.shots.text = shots.ToString();
+        p.lives.text = lives.ToString();
+        p.attempts.text = attempts.ToString();
+        p.time.text = $"{(int)seconds / 60}:{(int)seconds % 60:00}";
+        if (lives > 0) { p.livesBox.color = theme.darkWood; p.lives.color = theme.accent; }
+        p.note.text = string.IsNullOrEmpty(note) ? "" : Lang.T(note);
         // the house leaves, the cue ball plays again, the next level's ball goes on
-        var buttons = new List<(string, int, Action)> { ("Menu", -1, () => onMenu?.Invoke()), ("Rigioca", 0, () => onPlay?.Invoke(level)) };
-        if (next > 0) buttons.Add((Worlds.WorldOf(next) != Worlds.WorldOf(level) ? "Torneo dopo" : "Prossimo", Worlds.BallOf(next), () => onPlay?.Invoke(next)));
-        for (int i = 0; i < buttons.Count; i++)
-            BallBtn(card, buttons[i].Item1, buttons[i].Item2, new Vector2((i - (buttons.Count - 1) / 2f) * 250, -200), new Vector2(230, 76), buttons[i].Item3);
-        Wallet();
-        SaveReplayButton(pop, h);
-    }
-
-    static readonly Dictionary<Vector2Int, RenderTexture> panelTex = new(); // one per table shape, drawn again at each use
-
-    // a small pool table as a panel: the game's real table (LevelBuilder, the current world's colors) with six pockets, built
-    // far away, filmed once from straight above into a texture and thrown away; ~60 canvas units a tile, the long side odd so
-    // the middle pockets sit in the middle. Returns the felt (place children from its center).
-    RectTransform TablePanel(Transform parent, Vector2 pos, Vector2 size, Worlds.Theme t)
-    {
-        bool wide = size.x >= size.y;
-        int cols = Mathf.Max(5, Mathf.RoundToInt(size.x / 60f)), rows = Mathf.Max(5, Mathf.RoundToInt(size.y / 60f));
-        if (wide) cols |= 1; else rows |= 1;
-        float tile = Mathf.Min(size.x / cols, size.y / rows);
-        size = new Vector2(cols, rows) * tile;
-        var frame = Rect(parent, pos, size);
-        Box(frame, new Color(0, 0, 0, 0.45f), new Vector2(0, -14), size * 0.97f, round); // shadow on whatever is under it
-        var img = Rect(frame, Vector2.zero, Vector2.zero).gameObject.AddComponent<RawImage>();
-        img.raycastTarget = false;
-        img.texture = PanelTable(cols, rows);
-        return Rect(frame, Vector2.zero, size - Vector2.one * tile * 2);
-    }
-
-    static RenderTexture PanelTable(int cols, int rows)
-    {
-        var key = new Vector2Int(cols, rows);
-        if (!panelTex.TryGetValue(key, out var rt) || !rt)
-            panelTex[key] = rt = new RenderTexture(cols * 48, rows * 48, 24) { antiAliasing = 4 };
-        // rails all around, pockets in the corners and halfway along the long sides
-        bool wide = cols >= rows;
-        var lines = new string[rows];
-        for (int z = 0; z < rows; z++)
+        Click(p.menu, () => onMenu?.Invoke());
+        Click(p.again, () => onPlay?.Invoke(level));
+        p.next.gameObject.SetActive(next > 0);
+        if (next > 0)
         {
-            var row = new char[cols];
-            for (int x = 0; x < cols; x++)
-            {
-                bool edgeX = x == 0 || x == cols - 1, edgeZ = z == 0 || z == rows - 1;
-                bool pocket = (edgeX && edgeZ) || (wide ? edgeZ && x == cols / 2 : edgeX && z == rows / 2);
-                row[x] = pocket ? 'O' : edgeX || edgeZ ? '#' : '.';
-            }
-            lines[z] = new string(row);
+            p.next.GetComponentInChildren<UiBall>(true).number = Worlds.BallOf(next);
+            p.next.GetComponentInChildren<Text>().text = Lang.T(Worlds.WorldOf(next) != Worlds.WorldOf(level) ? "Torneo dopo" : "Prossimo");
+            Click(p.next, () => onPlay?.Invoke(next));
         }
-        var lv = LevelBuilder.Build(string.Join("\n", lines), "PanelTable");
-        var away = new Vector3(-4000, 0, 4000);
-        lv.root.position = away;
-        var cam = new GameObject("PanelTableCam").AddComponent<Camera>();
-        cam.transform.SetPositionAndRotation(away + new Vector3((cols - 1) / 2f, 20, (rows - 1) / 2f), Quaternion.Euler(90, 0, 0));
-        cam.orthographic = true;
-        cam.orthographicSize = rows / 2f;
-        cam.nearClipPlane = 1;
-        cam.farClipPlane = 40;
-        cam.clearFlags = CameraClearFlags.SolidColor;
-        cam.backgroundColor = Color.clear;
-        cam.targetTexture = rt;
-        cam.Render();
-        cam.targetTexture = null;
-        DestroyImmediate(cam.gameObject);
-        DestroyImmediate(lv.root.gameObject);
-        return rt;
+        Balls(p);
+        if (Rules.Crown(shots, par)) CrownOutline((RectTransform)p.ball.transform);
+        Wallet();
+        SaveReplayButton(p.saveReplay);
     }
 
     void Diamond(Transform parent, Vector2 at) => Box(parent, Cream, at, new Vector2(11, 11), null).localRotation = Quaternion.Euler(0, 0, 45);
-
-    // a title on a dark wood plaque with an accent border, sized to its text
-    Text Plaque(Transform parent, string s, Vector2 pos, Worlds.Theme t, int size = 46)
-    {
-        float h = size * 1.6f;
-        var l = Label(parent, s, size, Cream, pos, new Vector2(10, h), bold: true, shadow: true, f: TitleFont);
-        float w = l.preferredWidth + 80;
-        Box(parent, t.accent, pos, new Vector2(w + 8, h + 8)).SetSiblingIndex(l.transform.GetSiblingIndex());
-        Box(parent, t.darkWood, pos, new Vector2(w, h)).SetSiblingIndex(l.transform.GetSiblingIndex());
-        return l;
-    }
 
     // an ivory button with pool ball n (0 = the equipped cue ball; -1 = a house: back to the menu) on its left
     Button BallBtn(Transform parent, string s, int n, Vector2 pos, Vector2 size, Action click)
@@ -1507,6 +1446,9 @@ public partial class GameUI : MonoBehaviour
         UpdatePad();
         MenuLayout();
         float dt = Time.unscaledDeltaTime;
+        PingUpdate(dt);
+        if (screen == Page.Door && view && view.doorHinge) DoorUpdate(dt);
+        RoomIdle();
         for (int i = 0; i < previewCams.Count; i++)
         {
             var (c, b) = previewCams[i];
@@ -1516,7 +1458,7 @@ public partial class GameUI : MonoBehaviour
         foreach (var (w, t) in pins) // on their pedestals; the chosen one floats
             Grow(t, w == worldSel, MapBallScale, WorldMap.Pin(w).y + (w == worldSel ? 0.08f + 0.06f * Mathf.Sin(Time.unscaledTime * 3) : 0));
         foreach (var (lv, t) in icons) Grow(t, lv == selected, view.ballScale * (Worlds.IsSecret(lv) ? SecretScale : 1));
-        foreach (var (k, t) in skinBalls) Grow(t, k == skinShown, view.skinBallScale);
+        foreach (var (k, t) in skinBalls) Grow(t, k == skinShown, view.skinBallScale, skinFloor);
         if (rack) // the chosen cue slides out of the rack toward the room, the equipped one a little less, the rest back
             for (int i = 0; i < rack.childCount; i++)
             {
@@ -1538,19 +1480,6 @@ public partial class GameUI : MonoBehaviour
         }
 
         var kb = Keyboard.current;
-        if (screen == Page.Intro)
-        {
-            introT += dt;
-            if (table != null) PoolPhysics.Simulate(table, Mathf.Min(dt, 0.05f));
-            bool skip = (kb != null && (kb.enterKey.wasPressedThisFrame || kb.escapeKey.wasPressedThisFrame || kb.spaceKey.wasPressedThisFrame))
-                        || GamepadInput.Submit || GamepadInput.Cancel || GamepadInput.Start;
-            if (introT > IntroSwap || skip)
-            {
-                glideUntil = Time.unscaledTime + 3; // from close to the felt back out over the map
-                ShowWorlds();
-            }
-            return;
-        }
         // keyboard arrows / Enter / Esc, and the pad: d-pad or left stick, A, B (Start too, outside a match)
         var step = GamepadInput.Step;
         bool padOwn = OwnNav && !GamepadInput.Claimed;
@@ -1569,9 +1498,9 @@ public partial class GameUI : MonoBehaviour
             int hover = Hovered(icons);
             if (hover > 0)
             {
-                // a finger: the first tap shows the preview, a tap on the same ball plays (the mouse hovered it already)
-                if (Pressed() && hover == selected) { Sfx.Play(Sfx.Kind.Click, 1); onPlay?.Invoke(hover); return; }
                 Select(hover);
+                // first click / tap opens the preview, a second one on the same ball plays
+                if (Pressed()) { Sfx.Play(Sfx.Kind.Click, 1); if (pop) { onPlay?.Invoke(hover); return; } Preview(); }
             }
             int i = levels.IndexOf(Worlds.IsSecret(selected) ? levels.LastOrDefault(l => Worlds.WorldOf(l) == Worlds.WorldOf(selected)) : selected); // the secret: after its world's last
             if (move != 0 && i + move >= 0 && i + move < levels.Count && Open(levels[i + move]))
@@ -1582,8 +1511,8 @@ public partial class GameUI : MonoBehaviour
             }
             if (PadStep(icons, selected, padUp) is var near && near != selected) Select(near);
             if (padOwn && GamepadInput.Down(UnityEngine.InputSystem.LowLevel.GamepadButton.North) && view.hardButton && view.hardButton.gameObject.activeInHierarchy) view.hardButton.onClick.Invoke(); // Y = mode
-            if (enter) onPlay?.Invoke(selected);
-            else if (esc) ShowWorlds();
+            if (enter) { if (pop) onPlay?.Invoke(selected); else Preview(); }
+            else if (esc) { if (pop) ClosePreview(); else ShowHome(); }
         }
         else if (screen == Page.Worlds)
         {
@@ -1606,8 +1535,7 @@ public partial class GameUI : MonoBehaviour
             if (hover >= 0 && hover != skinShown) SkinInfo(hover);
             bool click = hover >= 0 && Pressed();
             int near = PadStep(skinBalls, skinShown, padUp);
-            if (padOwn && GamepadInput.Down(UnityEngine.InputSystem.LowLevel.GamepadButton.West) && view.tableSkinButton) view.tableSkinButton.onClick.Invoke(); // X = table skin
-            else if (padOwn && GamepadInput.Down(UnityEngine.InputSystem.LowLevel.GamepadButton.North) && cuesButton) cuesButton.onClick.Invoke(); // Y = cues
+            if (padOwn && GamepadInput.Down(UnityEngine.InputSystem.LowLevel.GamepadButton.North) && cuesButton) cuesButton.onClick.Invoke(); // Y = cues
             else if (move != 0) SkinInfo((skinShown + move + n) % n);
             else if (near != skinShown) SkinInfo(near);
             else if ((enter || click) && (BallArt.Unlocked(skinShown) || BallArt.Skins[skinShown].Buy()) && BallArt.SelectedSkin != skinShown)
@@ -1641,6 +1569,7 @@ public partial class GameUI : MonoBehaviour
         }
         else if (screen is Page.MyLevels or Page.Community && esc) myLevelsBack?.Invoke();
         else if (screen == Page.Profile && esc) profileBack?.Invoke();
+        else if (screen == Page.Social && esc) ShowHome();
         else if (screen == Page.Controls) ControlsInput(kb, esc);
         else if (screen == Page.Pads && !esc) PadsUpdate();
         else if (screen == Page.Pads && esc)
@@ -1684,7 +1613,7 @@ public partial class GameUI : MonoBehaviour
     // after the camera moved: keep each 3D ball on its UI slot, at the slot's size, number toward the camera
     void LateUpdate()
     {
-        float k = ModelDistance / PlaneDistance, s = root.lossyScale.x;
+        float k = ModelDistance / PlaneDistance, s = screenRoot.lossyScale.x;
         float dt = Time.unscaledDeltaTime;
         for (int i = models.Count - 1; i >= 0; i--)
         {
@@ -1699,7 +1628,15 @@ public partial class GameUI : MonoBehaviour
             m.rollV += (-(m.roll - rest) * 160 - m.rollV * 16) * dt;
             m.roll += m.rollV * dt;
             m.scale = Mathf.Lerp(m.scale, m.grow, 1 - Mathf.Exp(-14 * dt));
-            var p = root.InverseTransformPoint(m.slot.position); // canvas units, origin at the screen center
+            if (m.slot.GetComponentInParent<Canvas>().renderMode == RenderMode.WorldSpace) // on a screen in the room: in front of it
+            {
+                float size = m.slot.rect.height * m.slot.lossyScale.y * m.scale;
+                m.t.position = m.slot.position + (cam.transform.position - m.slot.position).normalized * size * 0.6f;
+                m.t.localScale = Vector3.one * size;
+                m.t.localRotation = Quaternion.AngleAxis(m.roll, Vector3.right) * (m.spin ? Quaternion.AngleAxis(Time.unscaledTime * 70, Vector3.up) : Quaternion.identity) * m.face;
+                continue;
+            }
+            var p = screenRoot.InverseTransformPoint(m.slot.position); // canvas units, origin at the screen center
             m.t.localPosition = new Vector3(p.x * s, p.y * s, PlaneDistance) * k;
             m.t.localScale = Vector3.one * (m.slot.rect.height * m.slot.lossyScale.y * k * m.scale);
             m.t.localRotation = Quaternion.AngleAxis(m.roll, Vector3.right) * (m.spin ? Quaternion.AngleAxis(Time.unscaledTime * 70, Vector3.up) : Quaternion.identity) * m.face;
@@ -1724,21 +1661,6 @@ public partial class GameUI : MonoBehaviour
         if (mapCard && mapCard.parent is RectTransform panel && pop) // the world card on the left edge (upright: at the bottom), the camera keeps the cities beside it
             mapCard.anchoredPosition = Portrait ? new Vector2(0, -panel.rect.height / 2 + MapCardMargin + pop.rect.height * MapCardScale / 2)
                 : new Vector2(-panel.rect.width / 2 + MapCardMargin + pop.rect.width * MapCardScale / 2, 0);
-        if (marker && view && ItemLabel(homeSel) is { } item)
-        {
-            // the home's cue ball rolls on the felt to the left of the chosen item's text
-            var label = item.rectTransform;
-            var ray = cam.ScreenPointToRay(RectTransformUtility.WorldToScreenPoint(cam, label.TransformPoint(new Vector3(label.rect.xMin - view.markerGap, label.rect.center.y, 0))));
-            if (new Plane(Vector3.up, new Vector3(0, Ball.Radius, 0)).Raycast(ray, out float d))
-            {
-                var target = ray.GetPoint(d);
-                var next = markerSnap ? target : Vector3.Lerp(marker.position, target, 1 - Mathf.Exp(-16 * Time.unscaledDeltaTime));
-                var move = next - marker.position;
-                if (move.sqrMagnitude > 1e-8f) marker.rotation = Quaternion.AngleAxis(move.magnitude / Ball.Radius * Mathf.Rad2Deg, Vector3.Cross(Vector3.up, move)) * marker.rotation;
-                marker.position = next;
-                markerSnap = false;
-            }
-        }
     }
 
     // ---------- building blocks ----------
@@ -1756,11 +1678,12 @@ public partial class GameUI : MonoBehaviour
     }
 
     // crown on a ball on the table: the same inverted hull, as a child of the ball
-    static void CrownHull(Transform ball)
+    // thin = a fine outline (the skin tray): the ball's true diameter, not its turned bounds, a few % bigger
+    static void CrownHull(Transform ball, bool thin = false)
     {
         // Visual places in world space: center on the ball, size from its world diameter (the ball may be scaled)
-        float d = ball.GetComponentInChildren<Renderer>().bounds.size.y;
-        var go = LevelBuilder.Visual("Crown", PrimitiveType.Sphere, ball.position, Vector3.one * d * 1.18f, Quaternion.identity, Color.white, ball, "Ball"); // thick: reads from the menu camera
+        float d = thin ? 2 * Ball.Radius * ball.lossyScale.x * 1.07f : ball.GetComponentInChildren<Renderer>().bounds.size.y * 1.18f;
+        var go = LevelBuilder.Visual("Crown", PrimitiveType.Sphere, ball.position, Vector3.one * d, Quaternion.identity, Color.white, ball, "Ball"); // thick: reads from the menu camera
         foreach (var r in go.GetComponentsInChildren<Renderer>())
         {
             r.sharedMaterial = CrownMat();
@@ -1903,7 +1826,8 @@ public partial class GameUI : MonoBehaviour
         return b;
     }
 
-    static Sprite RoundedSprite(int size, int r)
+    /// <summary>White rounded square, 9-sliced on its corners (UiPrefabCreator saves one for the hand-made panels).</summary>
+    public static Sprite RoundedSprite(int size, int r)
     {
         var tex = new Texture2D(size, size, TextureFormat.RGBA32, false) { wrapMode = TextureWrapMode.Clamp };
         var px = new Color32[size * size];

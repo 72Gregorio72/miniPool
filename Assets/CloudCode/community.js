@@ -3,10 +3,14 @@
 // Community levels: one key each of the Cloud Save custom item "community" (author's player id + name: publishing again updates it).
 // Player data (private: only the server reads it): "progress" (CloudSync: PlayerPrefs progress keys -> int), "profile" (name,
 // visibility, friend code, friends, summary of the progress), "daily" (last day the daily challenge paid).
-// Custom items: "friendcodes" (code -> player id), "daily" (UTC day -> the level picked that day).
+// Custom items: "friendcodes" (code -> player id), "daily" (UTC day -> the level picked that day), "online" (player id ->
+// name + last ping: who is online, Social.cs), "invites" (player id -> the invite waiting for them).
 const { DataApi } = require("@unity-services/cloud-save-1.4");
 
-const ITEM = "community", CODES = "friendcodes", DAILY = "daily";
+const ITEM = "community", CODES = "friendcodes", DAILY = "daily", ONLINE = "online", INVITES = "invites";
+const ONLINE_FOR = 60 * 1000;  // a ping keeps a player online this long (Social.PingEvery is 20 s)
+const INVITE_FOR = 120 * 1000; // an invite not picked up by then is dropped
+const MAX_ONLINE = 50;
 const MAX_TEXT = 20000; // same as Community.MaxText
 const MAX_LIST = 60;
 const MAX_PER_PLAYER = 30;
@@ -197,11 +201,17 @@ module.exports = async ({ params, context }) => {
       await save("profile", p);
       return profileView(playerId, p);
     }
-    case "addFriend": {
-      const code = String(params.code ?? "").toUpperCase();
-      if (!/^[A-Z0-9]{6}$/.test(code)) throw new Error("codice non valido");
-      const id = (await custom(CODES, code))?.id;
-      if (!id) throw new Error("codice non trovato");
+    case "addFriend": { // by friend code, or by id (the online list)
+      let id;
+      if (params.id) {
+        id = goodId(params.id);
+        if (!(await profileOf(id))) throw new Error("giocatore non trovato");
+      } else {
+        const code = String(params.code ?? "").toUpperCase();
+        if (!/^[A-Z0-9]{6}$/.test(code)) throw new Error("codice non valido");
+        id = (await custom(CODES, code))?.id;
+        if (!id) throw new Error("codice non trovato");
+      }
       const p = await mine();
       if (id === playerId) throw new Error("è il tuo codice");
       if (!p.friends.includes(id)) {
@@ -216,6 +226,37 @@ module.exports = async ({ params, context }) => {
       p.friends = p.friends.filter(f => f !== id);
       await save("profile", p);
       return profileView(playerId, p);
+    }
+    case "ping": { // online now; hands over the invite waiting for this player, if any
+      const p = await mine();
+      await api.setCustomItem(projectId, ONLINE, { key: playerId, value: { name: p.name || "", t: Date.now() } });
+      const inv = await custom(INVITES, playerId);
+      if (!inv) return { invite: null };
+      await api.deleteCustomItem(playerId, projectId, INVITES);
+      return { invite: Date.now() - inv.t < INVITE_FOR ? { fromId: inv.fromId, from: inv.from, code: inv.code } : null };
+    }
+    case "online": {
+      // shortcut: reads the whole "online" item each time, fine for a few hundred players; index by time when there are more
+      const me = await mine(), search = clean(params.name, 20).toLowerCase(), now = Date.now(), out = [];
+      let after;
+      do {
+        let page;
+        try { page = (await api.getCustomItems(projectId, ONLINE, undefined, after)).data; }
+        catch (err) { if (err.response?.status === 404) break; throw err; }
+        for (const r of page.results)
+          if (r.key !== playerId && now - r.value.t < ONLINE_FOR && r.value.name && r.value.name.toLowerCase().includes(search))
+            out.push({ id: r.key, name: r.value.name, isFriend: me.friends.includes(r.key) });
+        after = page.links?.next && page.results.length ? page.results[page.results.length - 1].key : undefined;
+      } while (after && out.length < MAX_ONLINE);
+      return out.slice(0, MAX_ONLINE);
+    }
+    case "invite": {
+      const id = goodId(params.id), code = String(params.code ?? "").toUpperCase();
+      if (!/^[A-Z0-9]{4,12}$/.test(code)) throw new Error("bad code");
+      if (id === playerId) throw new Error("sei tu");
+      const p = await mine();
+      await api.setCustomItem(projectId, INVITES, { key: id, value: { fromId: playerId, from: p.name || "?", code, t: Date.now() } });
+      return true;
     }
     case "like": {
       // shortcut: read-modify-write, two likes in the same instant can lose one; use writeLock if it ever matters

@@ -28,7 +28,17 @@ public class Net : IDisposable
     readonly List<NetworkConnection> conns = new(); // host: player id = index + 1; client: [0] = host
 
     /// <summary>Unity Services + anonymous sign-in (Relay, Community).</summary>
-    public static async Task SignIn()
+    static Task signingIn;
+
+    /// <summary>Services up and signed in; calls made meanwhile wait for the same sign-in (a second one would fail).</summary>
+    public static Task SignIn()
+    {
+        if (signingIn == null || signingIn.IsFaulted || signingIn.IsCanceled || signingIn.IsCompleted && !AuthenticationService.Instance.IsSignedIn)
+            signingIn = DoSignIn();
+        return signingIn;
+    }
+
+    static async Task DoSignIn()
     {
         var options = new InitializationOptions();
 #if UNITY_EDITOR

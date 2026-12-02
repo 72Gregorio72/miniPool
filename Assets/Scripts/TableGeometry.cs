@@ -142,6 +142,7 @@ public static class Poly
 public class MeshBuilder
 {
     readonly List<Vector3> verts = new();
+    public IReadOnlyList<Vector3> Verts => verts;
     readonly List<int> tris = new();
 
     static Vector3 V(Vector2 p, float y) => new(p.x, y, p.y);
