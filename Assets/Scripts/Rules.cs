@@ -55,14 +55,13 @@ public static class Rules
     /// <param name="firstHit">first ball the cue touched, -1 if none</param>
     /// <param name="potted">balls that dropped into a pocket this shot</param>
     /// <param name="lost">balls that left the table without a pocket (fell off, spikes) this shot</param>
-    /// <param name="noHitOk">multiplayer: a shot that hits nothing is fine (moving the cue into position)</param>
     /// <param name="target">the ball to pot</param>
-    public static Outcome Evaluate(int firstHit, IReadOnlyCollection<int> potted, IReadOnlyCollection<int> lost, bool noHitOk = false, int target = 8)
+    public static Outcome Evaluate(int firstHit, IReadOnlyCollection<int> potted, IReadOnlyCollection<int> lost, int target = 8)
     {
         var o = new Outcome();
         if (potted.Contains(0)) o.message = "Bianca in buca";
         else if (lost.Contains(0)) o.message = "Bianca persa";
-        else if (firstHit < 0 && !noHitOk) o.message = "Nessuna palla colpita";
+        else if (firstHit < 0) o.message = "Nessuna palla colpita";
         else if (lost.Contains(target)) o.message = target == 8 ? "Nera persa" : $"Palla {target} persa";
         else if (lost.Any(n => n != 0 && n != BallArt.Grey)) o.message = $"Palla {lost.First(n => n != 0 && n != BallArt.Grey)} persa"; // any numbered ball off the table; greys are free
         o.restart = o.message != null;
@@ -86,30 +85,23 @@ public static class Rules
         public End EndShot(int firstHit, IReadOnlyCollection<int> potted, IReadOnlyCollection<int> lost, int target, out string message)
         {
             var o = Evaluate(firstHit, potted, lost, target: target);
+            return Resolve(o, out message);
+        }
+
+        /// <summary>Resolves a numbered ball lost by the moving level while the player is aiming, without treating it as a new shot.</summary>
+        public End EndIdleLoss(int ball, int target, out string message)
+        {
+            var o = Evaluate(0, System.Array.Empty<int>(), new[] { ball }, target);
+            return Resolve(o, out message);
+        }
+
+        End Resolve(Outcome o, out string message)
+        {
             if (o.restart && SpendFoul(ref foulsLeft)) { message = o.message + $"\nFallo concesso: si continua (falli rimasti: {foulsLeft})"; return End.Forgiven; }
             if (o.restart) { message = o.message + "\nSi ricomincia il livello"; return End.Restart; }
             message = null;
             return o.win ? End.Win : End.Continue;
         }
-    }
-
-    // multiplayer: the round ends when nobody is left playing, or when only one is left and someone already finished
-    // (that one is last anyway, no need to pot). A player alone from the start still has to pot.
-    public static bool RoundOver(int stillPlaying, int finished) => stillPlaying == 0 || (stillPlaying == 1 && finished > 0);
-
-    // multiplayer start: slot i of n players, in steps around the 8, mirrored left/right so the layout is symmetric:
-    // odd n = 0, +1, -1, +2, -2…   even n = +0.5, -0.5, +1.5, -1.5…
-    public static float MirrorSlot(int i, int n) =>
-        n % 2 == 1 ? (i + 1) / 2 * (i % 2 == 1 ? 1 : -1) : (i / 2 + 0.5f) * (i % 2 == 0 ? 1 : -1);
-
-    // multiplayer: every player owns a cue and an 8 (owner >= 0). The 8s pass through each other (they all start on
-    // the same spot) and an 8 is hit only by its own cue; everything else collides. Single player: owners are all -1.
-    public static bool Collide(int numberA, int ownerA, int numberB, int ownerB)
-    {
-        bool eightA = numberA == 8, eightB = numberB == 8;
-        if (eightA && eightB) return ownerA == ownerB;
-        if ((eightA && numberB == 0) || (eightB && numberA == 0)) return ownerA == ownerB;
-        return true;
     }
 
     // ---------- 8-ball (online "Biliardo" mode, 2 players, turns) ----------
@@ -178,6 +170,54 @@ public static class Rules
         }
         s.respot = potted.Contains(9) || lost.Contains(9);
         s.keepTurn = !s.foul && potted.Any(n => n != 0);
+        return s;
+    }
+
+    // ---------- snooker (online "Snooker", 2 players, turns) ----------
+    // ball values: 0 = cue, 1 = red, 2 yellow, 3 green, 4 brown, 5 blue, 6 pink, 7 black
+    // ball on: 1 = a red, 0 = a colour of choice (after a red), 2..7 = that colour (the final clearance, in order)
+    public static readonly string[] SnookerNames = { "bianca", "rossa", "gialla", "verde", "marrone", "blu", "rosa", "nera" };
+
+    /// <summary>The balls that may be hit first for this ball on (what an AI should aim at).</summary>
+    public static int[] SnookerBallsOn(int on) => on == 1 ? new[] { 1 } : on == 0 ? new[] { 2, 3, 4, 5, 6, 7 } : new[] { on };
+
+    /// <summary>Points still on the table: 8 per red (red + black), the colour owed after a red, the colours.</summary>
+    public static int SnookerRemaining(int on, int reds) => reds * 8 + (on == 0 ? 7 : 0) + (on >= 2 ? Enumerable.Range(on, 8 - on).Sum() : 27);
+
+    public struct SnookerShot
+    {
+        public bool foul, keepTurn, over; // over: the frame ends, the higher score wins
+        public int points, penalty;       // points to the shooter / penalty to the opponent on a foul
+        public int nextOn;                // ball on for the next shot
+        public List<int> respot;          // colours to put back on their spots (highest first)
+        public string message;
+    }
+
+    /// <summary>One snooker shot. on = ball on (see above), reds = reds on the table when the shot started.
+    /// Simplified: the colour hit first is the nominated one; no free ball, miss rule, touching ball, push shot; balls off the table stay out
+    /// (colours are respotted). A foul on the final black, or the black potted, ends the frame.</summary>
+    public static SnookerShot Snooker(int on, int reds, int firstHit, IReadOnlyList<int> potted, IReadOnlyCollection<int> lost)
+    {
+        var s = new SnookerShot { respot = new List<int>() };
+        var ballsOn = SnookerBallsOn(on);
+        int nominated = on == 0 ? (firstHit >= 2 ? firstHit : -1) : on; // shortcut: nominating = the colour hit first, add a choice if players ask
+        if (potted.Contains(0)) s.message = "Bianca in buca";
+        else if (lost.Contains(0)) s.message = "Bianca fuori dal tavolo";
+        else if (firstHit < 0) s.message = "Nessuna palla colpita";
+        else if (!ballsOn.Contains(firstHit)) s.message = on == 0 ? "Dovevi colpire prima una colorata" : $"Dovevi colpire prima la {SnookerNames[on]}";
+        else if (lost.Count > 0) s.message = "Palla fuori dal tavolo";
+        else if (potted.Any(n => on == 1 ? n != 1 : n != nominated)) s.message = "Imbucata una palla non in gioco";
+        s.foul = s.message != null;
+        var involved = potted.Concat(lost).Append(firstHit).Append(on == 0 ? System.Math.Max(nominated, 0) : on);
+        if (s.foul) s.penalty = System.Math.Max(4, involved.Max());
+        else s.points = potted.Sum();
+        s.keepTurn = !s.foul && potted.Count > 0;
+        int redsAfter = reds - potted.Concat(lost).Count(n => n == 1);
+        s.nextOn = s.keepTurn ? (on == 1 ? 0 : on == 0 ? (redsAfter > 0 ? 1 : 2) : on + 1)
+            : redsAfter > 0 ? 1 : on >= 2 ? on : 2;
+        // the colours come back, except the ball on potted in the final clearance
+        if (s.foul || on < 2) s.respot.AddRange(potted.Concat(lost).Where(n => n >= 2).Distinct().OrderByDescending(n => n));
+        s.over = on == 7 && (s.foul || potted.Contains(7));
         return s;
     }
 }

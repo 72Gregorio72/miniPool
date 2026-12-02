@@ -103,17 +103,7 @@ public static class PoolPhysics
     {
         cuePath.Clear();
         hitPath.Clear();
-        var balls = lv.balls;
-        var saved = new (Vector3 p, Vector3 v, Vector3 w, bool falling, bool airborne, Vector2Int? cell, bool armed, LevelBuilder.Pocket pocket,
-            float belt, bool onBelt, bool carried, System.Action<Ball> onHit, float loaded, Vector3 launch, Vector3 muzzle, bool penguin, bool worm)[balls.Count];
-        for (int i = 0; i < balls.Count; i++)
-        {
-            var b = balls[i];
-            saved[i] = (b.transform.position, b.v, b.w, b.falling, b.airborne, b.cell, b.boostArmed, b.pocket, b.beltSpeed, b.onBelt, b.carried, b.onCueHit, b.loaded, b.launch, b.muzzle, b.penguin, b.worm);
-            b.onCueHit = null;
-        }
-        float time = lv.time;
-        var wormsUsed = lv.main.wormsUsed.ToList();
+        var restore = Snapshot(lv);
         Ball hit = null;
         cue.onCueHit = o => hit ??= o;
 
@@ -131,18 +121,78 @@ public static class PoolPhysics
         cuePath.Add(cue.transform.position);
         if (hit != null) hitPath.Add(hit.transform.position);
 
-        for (int i = 0; i < balls.Count; i++)
+        restore();
+    }
+
+    // every ball's state, the clock and the used worms; the returned action puts them back (Predict, Outcome)
+    static System.Action Snapshot(LevelBuilder.Level lv)
+    {
+        var balls = lv.balls.ToArray();
+        var saved = new (Vector3 p, Vector3 v, Vector3 w, bool falling, bool airborne, Vector2Int? cell, bool armed, LevelBuilder.Pocket pocket,
+            float belt, bool onBelt, bool carried, System.Action<Ball> onHit, float loaded, Vector3 launch, Vector3 muzzle, bool penguin, bool worm)[balls.Length];
+        for (int i = 0; i < balls.Length; i++)
         {
             var b = balls[i];
-            var s = saved[i];
-            b.transform.position = s.p;
-            (b.v, b.w, b.falling, b.airborne, b.cell, b.boostArmed, b.pocket, b.beltSpeed, b.onBelt, b.carried, b.onCueHit, b.loaded, b.launch, b.muzzle, b.penguin, b.worm) =
-                (s.v, s.w, s.falling, s.airborne, s.cell, s.armed, s.pocket, s.belt, s.onBelt, s.carried, s.onHit, s.loaded, s.launch, s.muzzle, s.penguin, s.worm);
+            saved[i] = (b.transform.position, b.v, b.w, b.falling, b.airborne, b.cell, b.boostArmed, b.pocket, b.beltSpeed, b.onBelt, b.carried, b.onCueHit, b.loaded, b.launch, b.muzzle, b.penguin, b.worm);
+            b.onCueHit = null;
         }
-        lv.time = time;
-        lv.main.wormsUsed.Clear();
-        lv.main.wormsUsed.AddRange(wormsUsed);
-        UpdateMoving(lv);
+        float time = lv.time;
+        var wormsUsed = lv.main.wormsUsed.ToList();
+        return () =>
+        {
+            for (int i = 0; i < balls.Length; i++)
+            {
+                var b = balls[i];
+                var s = saved[i];
+                b.transform.position = s.p;
+                (b.v, b.w, b.falling, b.airborne, b.cell, b.boostArmed, b.pocket, b.beltSpeed, b.onBelt, b.carried, b.onCueHit, b.loaded, b.launch, b.muzzle, b.penguin, b.worm) =
+                    (s.v, s.w, s.falling, s.airborne, s.cell, s.armed, s.pocket, s.belt, s.onBelt, s.carried, s.onHit, s.loaded, s.launch, s.muzzle, s.penguin, s.worm);
+            }
+            lv.time = time;
+            lv.main.wormsUsed.Clear();
+            lv.main.wormsUsed.AddRange(wormsUsed);
+            UpdateMoving(lv);
+        };
+    }
+
+    /// <summary>What a whole shot does (the computer opponent, PoolAI): first ball the cue ball hits (-1 = none, Grey = a penguin / worm),
+    /// balls potted in the order they dropped, balls lost off the table, where the cue ball stops.</summary>
+    public struct ShotResult
+    {
+        public int firstHit;
+        public List<int> potted, lost;
+        public Vector3 cueEnd;
+        public Vector3[] ends; // where every ball of lv.balls is at the end (same order)
+    }
+
+    /// <summary>Runs a shot to the end with the real physics (as Predict: guide steps, no sounds, no feedback), then puts everything back.
+    /// `seconds` caps it: a ball still rolling then counts where it is.</summary>
+    public static ShotResult Outcome(LevelBuilder.Level lv, Ball cue, Vector3 dir, float speed, Vector2 tip, float elevation, float seconds = 10f)
+    {
+        var restore = Snapshot(lv);
+        var r = new ShotResult { firstHit = -1, potted = new List<int>(), lost = new List<int>() };
+        cue.onCueHit = o => { if (r.firstHit < 0) r.firstHit = o ? o.number : BallArt.Grey; };
+        var balls = lv.balls;
+        var done = new bool[balls.Count];
+        Shoot(cue, dir, speed, tip.x, tip.y, elevation);
+        const float dt = 0.002f; // same step as the guide
+        for (int n = 1; n * dt < seconds; n++)
+        {
+            Step(lv, dt, true);
+            bool moving = false;
+            for (int i = 0; i < balls.Count; i++)
+            {
+                var b = balls[i];
+                if (done[i] || !b.gameObject.activeSelf) continue;
+                if (b.falling) { done[i] = true; (b.pocket != null ? r.potted : r.lost).Add(b.number); }
+                else moving |= b.IsMoving || b.airborne;
+            }
+            if (!moving) break;
+        }
+        r.cueEnd = cue.transform.position;
+        r.ends = balls.Select(b => b.transform.position).ToArray();
+        restore();
+        return r;
     }
 
     public static void Simulate(LevelBuilder.Level lv, float time)
@@ -398,7 +448,7 @@ public static class PoolPhysics
             {
                 var c = balls[j];
                 if (aRests && Resting(c)) continue; // guide: two still balls don't hit each other, skip the pair
-                if (c.gameObject.activeSelf && !c.falling && c.loaded <= 0 && Rules.Collide(a.number, a.owner, c.number, c.owner)
+                if (c.gameObject.activeSelf && !c.falling && c.loaded <= 0
                     && (a.airborne || c.airborne || Mathf.Abs(a.transform.position.y - c.transform.position.y) < R)) // different floors: no contact
                 {
                     float hit = BallBall(a, c);

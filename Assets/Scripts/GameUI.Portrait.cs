@@ -10,7 +10,7 @@ public partial class GameUI
     // the table turns upright with the phone on the pages that look straight down on it (the others are views of the room)
     bool Rolled => Portrait && screen is Page.Levels or Page.Worlds;
     // the menu canvas uses the upright layout
-    bool Upright => Portrait && screen != Page.Cues;
+    bool Upright => Portrait && screen is not (Page.Cues or Page.Slot);
 
     static readonly Quaternion Roll = Quaternion.Euler(0, 90, 0); // world +x (the rack's end) up on screen
 
@@ -78,7 +78,7 @@ public partial class GameUI
         for (int i = 0; i < view.homeItems.Length; i++)
             if (view.homeItems[i])
             {
-                Place(view.homeItems[i].transform, new Vector2(-330, 260 - i * 190), new Vector2(760, 150));
+                Place(view.homeItems[i].transform, new Vector2(-330, 280 - i * 165), new Vector2(760, 140)); // 7 items down to -710
                 ScaleFont(view.homeItems[i].GetComponentInChildren<Text>(), 2.2f); // UiPress owns the button's scale
             }
 

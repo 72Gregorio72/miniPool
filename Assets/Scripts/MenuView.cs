@@ -40,8 +40,8 @@ public class MenuView : MonoBehaviour
     [Header("UI")]
     public Canvas canvas;
     public RectTransform home, levels;
-    [Tooltip("Gioca, Multiplayer, Crea livelli, Skin, Impostazioni, Esci: in quest'ordine. Il testo è il primo Text figlio")]
-    public Button[] homeItems = new Button[6];
+    [Tooltip("Gioca, Multiplayer, Crea livelli, Skin, Gacha, Impostazioni, Esci: in quest'ordine. Il testo è il primo Text figlio")]
+    public Button[] homeItems = new Button[7];
     public Color itemColor = new(0.96f, 0.92f, 0.84f), itemSelected = new(0.96f, 0.78f, 0.32f);
     [Tooltip("Distanza (unità del canvas) della bianca dal bordo sinistro del testo scelto")] public float markerGap = 42;
     public Text worldCaption, worldTitle;
@@ -59,6 +59,10 @@ public class MenuView : MonoBehaviour
     [Header("Skin della bianca")]
     [Tooltip("Camera della pagina skin (guarda il tavolino col vassoio)")] public Camera skinView;
     [Tooltip("Centro del piano del tavolino delle skin nella stanza; il vassoio ha le righe verso la sua +z (la prima in fondo)")] public Transform skinSpot;
+
+    /// <summary>Rotation of a tray ball: its front (+z, the face of an image skin) up at the camera above the tray, its top
+    /// toward the top of the screen (the camera's up is skinSpot.forward).</summary>
+    public Quaternion TrayFace => skinSpot ? Quaternion.LookRotation(Vector3.up, skinSpot.forward) : Quaternion.identity;
     public RectTransform skins;
     public Text skinName, skinState;
     public Button tableSkinButton, skinBackButton;
@@ -66,7 +70,19 @@ public class MenuView : MonoBehaviour
     [Tooltip("Misura di una casella del vassoio (una conca): x lungo la riga, y tra le righe (unità del mondo)")] public Vector2 skinSpacing = new(0.75f, 0.75f);
     public float skinBallScale = 1f;
 
+    [Header("Gacha")]
+    [Tooltip("La macchina gacha della stanza (cupola di vetro piena di palline, gacha delle skin): figli GachaDome (vetro), GachaBalls (centro della cupola: il codice ci mette le palline), GachaButton1Push / GachaButton10Push (pulsanti ×1 / ×10, si schiacciano lungo forward), GachaHole (fondo del tunnel d'uscita), GachaTray (dove si ferma la palla vinta), GachaLight / GachaHoleLight (luci spente, le accende il codice). Si sposta a mano")]
+    public Transform slotMachine;
+    [Tooltip("Camera della pagina Gacha (guarda la macchina, i testi stanno a destra; vede anche la fila delle 10 palline davanti)")] public Camera slotView;
+
     [HideInInspector] public int layoutVersion; // MenuPrefabCreator.Upgrade
+
+    /// <summary>Rows of the skin tray for `count` balls (skinColumns, 0 = square).</summary>
+    public int TrayRows(int count)
+    {
+        int cols = skinColumns > 0 ? skinColumns : Mathf.Max(1, Mathf.CeilToInt(Mathf.Sqrt(count)));
+        return skinColumns > 0 ? Mathf.Max(1, (count + cols - 1) / cols) : cols;
+    }
 
     const float TrayCellHeight = 0.4f, TrayBowlDepth = 0.24f; // BallTrayCell in Blender/make_models.py (cell = 1 x 1)
     const float TrayBorder = 0.35f, TrayBaseHeight = 0.15f;
@@ -81,7 +97,7 @@ public class MenuView : MonoBehaviour
         spots = new Vector3[count];
         if (!skinSpot) return root;
         int cols = skinColumns > 0 ? skinColumns : Mathf.Max(1, Mathf.CeilToInt(Mathf.Sqrt(count)));
-        int rows = skinColumns > 0 ? Mathf.Max(1, (count + cols - 1) / cols) : cols;
+        int rows = TrayRows(count);
         var o = skinSpot.position;
         var rot = skinSpot.rotation;
         void Part(string model, Vector3 local, Vector3 size, Color c) =>
@@ -168,6 +184,7 @@ public class MenuView : MonoBehaviour
             for (int i = 0; i < spots.Length; i++)
             {
                 var b = LevelBuilder.SpawnBall(0, spots[i], preview);
+                b.transform.rotation = TrayFace;
                 foreach (var r in b.GetComponentsInChildren<Renderer>()) r.sharedMaterial = BallArt.CueMaterial(i);
                 b.transform.localScale = Vector3.one * skinBallScale;
             }

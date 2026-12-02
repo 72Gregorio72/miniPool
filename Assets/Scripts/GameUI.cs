@@ -16,7 +16,9 @@ public partial class GameUI : MonoBehaviour
 {
     public Action<int> onPlay; // level index
     public Func<string, int, int, LevelBuilder.Level> onTable; // (level text, world, table theme) -> the menu table (GameManager.MenuTable)
-    public Action onMenu, onHost, onHostPool, onHostNine; // onHostPool / onHostNine: online 8-ball / 9-ball (2 players, turns)
+    public Action onMenu;
+    public Action<MultiplayerGame.Game> onBot; // offline vs the computer (MultiplayerGame.VsComputer), difficulty PoolAI.Difficulty
+    public Action<MultiplayerGame.Game> onHost, onQuick; // online 8-ball / 9-ball / snooker (2 players, turns): a match for the code, or quick match
     public Action onCommunity; // the community's levels (LevelEditor.ShowCommunity), on the PC
     public Action onCreate; // "Crea livelli": the user's levels (LevelEditor)
     public Action<string> onJoin; // join code
@@ -28,7 +30,7 @@ public partial class GameUI : MonoBehaviour
     Font TitleFont => view && view.skinName ? view.skinName.font : null; // the menu's slab font (Alfa Slab One)
     const float PlaneDistance = 0.3f, ModelDistance = 0.2f; // canvas and 3D icons, in front of the camera
 
-    enum Page { None, Home, Worlds, Levels, Skins, Cues, Pause, Settings, Controls, Pads, MyLevels, Editor, Community, Profile, Social, Door }
+    enum Page { None, Home, Worlds, Levels, Skins, Cues, Slot, Pause, Settings, Controls, Pads, MyLevels, Editor, Community, Profile, Social, Door }
     Page screen;
     public bool OnSettings => screen is Page.Settings or Page.Controls or Page.Pads;
     public bool OnMyLevels => screen == Page.MyLevels;
@@ -410,7 +412,11 @@ public partial class GameUI : MonoBehaviour
             if (table != null && view && custom == null) // the skin tray is part of the room: always there, not only on the skin page
             {
                 view.SkinTray(table.root, BallArt.Skins.Length, Worlds.ThemeOf(Mathf.Max(0, world)), out var spots);
-                for (int i = 0; i < spots.Length; i++) trayBalls[i] = LevelBuilder.SpawnBall(0, spots[i], table.root).transform;
+                for (int i = 0; i < spots.Length; i++)
+                {
+                    trayBalls[i] = LevelBuilder.SpawnBall(0, spots[i], table.root).transform;
+                    trayBalls[i].rotation = view.TrayFace;
+                }
                 skinFloor = spots.Length > 0 ? spots[0].y - Ball.Radius * view.skinBallScale : 0; // bottom of the bowls
             }
         }
@@ -421,7 +427,7 @@ public partial class GameUI : MonoBehaviour
     // the prefab's buttons get their actions once; its own camera only shows the layout while editing
     void WireMenu()
     {
-        foreach (var c in new[] { view.view, view.homeView, view.skinView }) if (c) c.enabled = false;
+        foreach (var c in new[] { view.view, view.homeView, view.skinView, view.slotView }) if (c) c.enabled = false;
         view.canvas.worldCamera = cam;
         foreach (var b in view.canvas.GetComponentsInChildren<Button>(true))
             if (!b.GetComponent<UiPress>()) b.gameObject.AddComponent<UiPress>();
@@ -443,7 +449,8 @@ public partial class GameUI : MonoBehaviour
         Lang.Apply(view);
         if (view.tableSkinButton) view.tableSkinButton.gameObject.SetActive(false); // the skins keep the room's own table (only "Stecche" copies it)
         if (view.skinBackButton) view.skinBackButton.onClick.AddListener(() => { Sfx.Play(Sfx.Kind.Click, 1); ShowHome(); });
-        homeActions = new Action[] { () => ShowLevels(previewed),() => ShowMultiplayer(null), EnterDoor, ShowSkins, () => ShowSettings(ShowHome), Quit };
+        homeActions = new Action[] { () => ShowLevels(previewed),() => ShowMultiplayer(null), EnterDoor, ShowSkins, ShowSlot, () => ShowSettings(ShowHome), Quit };
+        if (view.homeItems.Length < homeActions.Length) homeActions = homeActions.Where(a => a != (Action)ShowSlot).ToArray(); // shortcut: a prefab not upgraded yet (6 items), MiniPool > Aggiorna prefab menu
         for (int i = 0; i < view.homeItems.Length && i < homeActions.Length; i++)
         {
             int k = i;
@@ -501,6 +508,7 @@ public partial class GameUI : MonoBehaviour
             rot = Quaternion.LookRotation(-rack.forward) * Quaternion.Euler(-m.y * 8, m.x * 14, 0);
             to = rack;
         }
+        else if (screen == Page.Slot && SlotPose(c, out pos, out rot, out fov, out to)) { } // GameUI.Slot.cs
         else
         {
             var from = !view ? null : screen switch
@@ -515,7 +523,9 @@ public partial class GameUI : MonoBehaviour
             (rot, fov) = MenuPose(from, c.aspect);
             if (screen == Page.Skins && view.skinSpot) // straight down on the tray, as far as the prefab's camera; the first row (far side) on top
             {
-                pos = view.skinSpot.position + Vector3.up * Vector3.Distance(pos, view.skinSpot.position);
+                // never closer than the whole tray needs (more skins = a bigger tray)
+                float need = (view.TrayRows(BallArt.Skins.Length) * view.skinSpacing.y / 2 + 0.6f) / Mathf.Tan(fov * 0.5f * Mathf.Deg2Rad);
+                pos = view.skinSpot.position + Vector3.up * Mathf.Max(need, Vector3.Distance(pos, view.skinSpot.position));
                 rot = Quaternion.LookRotation(Vector3.down, view.skinSpot.forward);
             }
             if (screen == Page.Worlds && worldSel >= 0) (pos, rot) = Portrait // flies from city to city
@@ -557,6 +567,7 @@ public partial class GameUI : MonoBehaviour
         view.home.gameObject.SetActive(true);
         HomeSelect(Mathf.Clamp(homeSel, 0, homeActions.Length - 1));
         ProfileButton(); // GameUI.Profile.cs: not a homeItem, the prefab's order stays
+        DebugButtons(); // GameUI.Debug.cs: editor / Development builds only
     }
 
     Text ItemLabel(int i) => i < view.homeItems.Length && view.homeItems[i] ? view.homeItems[i].GetComponentInChildren<Text>() : null;
@@ -1157,7 +1168,59 @@ public partial class GameUI : MonoBehaviour
     public void ShowMultiplayer(string status)
     {
         Hide();
-        OnPc(0);
+        ++socialRequest;
+        if (OnPc(0))
+        {
+            screen = Page.Social;
+            XpShell(status ?? "Pronto · Scegli una modalità", "Computer: " + PoolAI.Names[(int)PoolAI.Difficulty], out var tool, out var pane, out var content);
+            XpToolBtn(tool, "Desktop", 95, 150, ShowDesktop);
+            XpToolBtn(tool, "Amici", 255, 140, ShowFriends);
+            XpToolBtn(tool, "Giocatori online", 440, 200, () => ShowOnlinePlayers(""));
+            XpToolBtn(tool, "Community", 640, 170, () => onCommunity?.Invoke());
+            XpToolBtn(tool, "Esci dal PC", -115, 185, ShowHome);
+
+            var c1 = XpTaskCard(pane, "Entra con codice", 20, 270);
+            XpRawLabel(c1, "Codice partita:", 21, Color.black, new Vector2(-170, 72), new Vector2(340, 32), TextAnchor.MiddleLeft);
+            var code = XpInputField(c1, "CODICE", new Vector2(0, 20), new Vector2(344, 58), 26);
+            XpBtn(c1, "Entra", new Vector2(0, -56), new Vector2(344, 56), () => onJoin?.Invoke(code.text), XpBtnStyle.Primary, 23);
+            code.onSubmit.AddListener(s => onJoin?.Invoke(s));
+
+            var c2 = XpTaskCard(pane, "Contro il computer (offline)", 314, 390);
+            XpBtn(c2, "Computer: " + PoolAI.Names[(int)PoolAI.Difficulty], new Vector2(0, 120), new Vector2(344, 56),
+                () => { PoolAI.Difficulty = (PoolAI.Level)(((int)PoolAI.Difficulty + 1) % 3); ShowMultiplayer(status); }, XpBtnStyle.Blue, 21);
+            XpBtn(c2, "Biliardo", new Vector2(0, 44), new Vector2(344, 56), () => onBot?.Invoke(MultiplayerGame.Game.Eight), XpBtnStyle.Normal, 22);
+            XpBtn(c2, "Palla 9", new Vector2(0, -24), new Vector2(344, 56), () => onBot?.Invoke(MultiplayerGame.Game.Nine), XpBtnStyle.Normal, 22);
+            XpBtn(c2, "Snooker", new Vector2(0, -92), new Vector2(344, 56), () => onBot?.Invoke(MultiplayerGame.Game.Snooker), XpBtnStyle.Normal, 22);
+
+            if (status != null) XpBalloon(content, status, new Vector2(0, 424), new Vector2(1560, 72));
+            var modes = new[]
+            {
+                (MultiplayerGame.Game.Eight, "Biliardo"),
+                (MultiplayerGame.Game.Nine, "Palla 9"),
+                (MultiplayerGame.Game.Snooker, "Snooker"),
+            };
+
+            var group = XpGroup(content, "Scegli una modalità", new Vector2(0, status != null ? 15 : 0),
+                new Vector2(1560, status != null ? 650 : 760));
+            for (int i = 0; i < modes.Length; i++)
+            {
+                var (mode, title) = modes[i];
+                var card = XpRawBox(group, new Color(0.98f, 0.99f, 1f),
+                    new Vector2((i - 1) * 500, 0), new Vector2(472, 500), sharp);
+                XpBorder(card.GetComponent<Image>(), XpField);
+                Color accent = mode == MultiplayerGame.Game.Eight ? new Color(0.18f, 0.43f, 0.72f)
+                    : mode == MultiplayerGame.Game.Nine ? new Color(0.9f, 0.66f, 0.08f)
+                    : new Color(0.72f, 0.2f, 0.2f);
+                XpRawBox(card, accent, new Vector2(0, 246), new Vector2(466, 8), sharp);
+                XpBallBadge(card, mode, new Vector2(0, 142), 108);
+                XpRawLabel(card, title, 29, Color.black, new Vector2(0, 48), new Vector2(440, 44), bold: true);
+                XpBtn(card, "Partita rapida", new Vector2(0, -38), new Vector2(420, 64),
+                    () => onQuick?.Invoke(mode), XpBtnStyle.Primary, 22);
+                XpBtn(card, "Crea privata", new Vector2(0, -122), new Vector2(420, 64),
+                    () => onHost?.Invoke(mode), XpBtnStyle.Blue, 22);
+            }
+            return;
+        }
         var full = Rect(root, Vector2.zero, Vector2.zero);
         Box(full, new Color(0, 0, 0, 0.35f), Vector2.zero, Vector2.zero, null);
         var top = Corner(full, new Vector2(0, 1));
@@ -1165,16 +1228,25 @@ public partial class GameUI : MonoBehaviour
         Label(top, "Multiplayer", 76, White, new Vector2(90, -135), new Vector2(1000, 90), TextAnchor.MiddleLeft, true, true);
 
         var center = Corner(full, new Vector2(0.5f, 0.5f));
-        Btn(center, "Partita rapida", Worlds.ThemeOf(0).accent, Ink, new Vector2(0, 285), new Vector2(420, 92), () => onQuick?.Invoke(), round);
+        Bar(center, new Vector2(0, 285), new Vector2(420, 92), 30,
+            ("Partita rapida: biliardo", Worlds.ThemeOf(0).accent, Ink, () => onQuick?.Invoke(MultiplayerGame.Game.Eight)),
+            ("Partita rapida: palla 9", Worlds.ThemeOf(0).accent, Ink, () => onQuick?.Invoke(MultiplayerGame.Game.Nine)),
+            ("Partita rapida: snooker", Worlds.ThemeOf(0).accent, Ink, () => onQuick?.Invoke(MultiplayerGame.Game.Snooker)));
         Bar(center, new Vector2(0, 170), new Vector2(420, 92), 30,
-            ("Crea minigolf", Worlds.ThemeOf(0).accent, Ink, () => onHost?.Invoke()),
-            ("Crea biliardo (2 giocatori)", Worlds.ThemeOf(0).accent, Ink, () => onHostPool?.Invoke()),
-            ("Crea palla 9 (2 giocatori)", Worlds.ThemeOf(0).accent, Ink, () => onHostNine?.Invoke()));
+            ("Crea biliardo (2 giocatori)", Worlds.ThemeOf(0).accent, Ink, () => onHost?.Invoke(MultiplayerGame.Game.Eight)),
+            ("Crea palla 9 (2 giocatori)", Worlds.ThemeOf(0).accent, Ink, () => onHost?.Invoke(MultiplayerGame.Game.Nine)),
+            ("Crea snooker (2 giocatori)", Worlds.ThemeOf(0).accent, Ink, () => onHost?.Invoke(MultiplayerGame.Game.Snooker)));
         Label(center, "oppure entra con un codice", 28, new Color(1, 1, 1, 0.7f), new Vector2(0, 75), new Vector2(800, 40), shadow: true);
-        var code = Input(center, "CODICE", new Vector2(-70, -10), new Vector2(420, 92));
-        Btn(center, "Entra", Glass, White, new Vector2(220, -10), new Vector2(120, 92), () => onJoin?.Invoke(code.text), round);
-        code.onSubmit.AddListener(s => onJoin?.Invoke(s));
+        var code0 = Input(center, "CODICE", new Vector2(-70, -10), new Vector2(420, 92));
+        Btn(center, "Entra", Glass, White, new Vector2(220, -10), new Vector2(120, 92), () => onJoin?.Invoke(code0.text), round);
+        code0.onSubmit.AddListener(s => onJoin?.Invoke(s));
         if (status != null) Label(center, status, 30, White, new Vector2(0, -120), new Vector2(1200, 44), bold: true, shadow: true);
+        Label(center, "Contro il computer (offline)", 28, new Color(1, 1, 1, 0.7f), new Vector2(0, -175), new Vector2(800, 40), shadow: true);
+        Bar(center, new Vector2(0, -235), new Vector2(260, 70), 24,
+            ("Biliardo", Soft, Ink, () => onBot?.Invoke(MultiplayerGame.Game.Eight)),
+            ("Palla 9", Soft, Ink, () => onBot?.Invoke(MultiplayerGame.Game.Nine)),
+            ("Snooker", Soft, Ink, () => onBot?.Invoke(MultiplayerGame.Game.Snooker)),
+            ("Computer: " + PoolAI.Names[(int)PoolAI.Difficulty], Glass, White, () => { PoolAI.Difficulty = (PoolAI.Level)(((int)PoolAI.Difficulty + 1) % 3); ShowMultiplayer(status); }));
         Btn(center, "Indietro", Glass, White, new Vector2(0, -330), new Vector2(260, 80), ShowHome, round);
     }
 
@@ -1183,8 +1255,50 @@ public partial class GameUI : MonoBehaviour
         string option, Action changeOption)
     {
         Hide();
-        OnPc(0);
+        ++socialRequest;
         if (host && !string.IsNullOrEmpty(code) && pendingInvites.Count > 0) SendInvites(code);
+        if (OnPc(0))
+        {
+            string st = host ? (start != null ? "Pronto per iniziare" : "In attesa dell'altro giocatore…") : "In attesa che l'host inizi la partita…";
+            XpShell(st, mode, out var tool, out var pane, out var content);
+            var titleLbl = XpRawLabel(tool, "Partita · " + mode, 25, XpBlueText, new Vector2(24, 0), new Vector2(1200, 48), TextAnchor.MiddleLeft, true);
+            titleLbl.rectTransform.anchorMin = titleLbl.rectTransform.anchorMax = new Vector2(0, 0.5f);
+            XpToolBtn(tool, "Esci", -95, 150, leave);
+
+            var c1 = XpTaskCard(pane, "Codice partita", 20, 350);
+            var codeBox = XpRawBox(c1, Color.white, new Vector2(0, 86), new Vector2(344, 86), sharp);
+            XpBorder(codeBox.GetComponent<Image>(), XpField);
+            XpRawLabel(codeBox, code, 48, XpBlueText, Vector2.zero, new Vector2(330, 80), bold: true);
+            XpBtn(c1, "Copia", new Vector2(0, 6), new Vector2(344, 52), () => { GUIUtility.systemCopyBuffer = code; Toast("Codice copiato"); }, XpBtnStyle.Blue, 22);
+            var hintLbl = XpRawLabel(c1, host ? "Condividilo con gli amici: entrano da Multiplayer > Entra" : "In attesa che l'host inizi la partita…",
+                19, Color.black, new Vector2(0, -78), new Vector2(344, 86));
+            hintLbl.horizontalOverflow = HorizontalWrapMode.Wrap;
+            hintLbl.verticalOverflow = VerticalWrapMode.Truncate;
+
+            var c2 = XpTaskCard(pane, "Impostazioni tavolo", 394, 175);
+            if (host) XpBtn(c2, option, new Vector2(0, 0), new Vector2(344, 72), changeOption, XpBtnStyle.Normal, 20);
+            else
+            {
+                var optLbl = XpRawLabel(c2, option, 21, Color.black, new Vector2(0, 0), new Vector2(344, 76), bold: true);
+                optLbl.horizontalOverflow = HorizontalWrapMode.Wrap;
+            }
+
+            var g = XpGroup(content, "Giocatori", new Vector2(0, 55), new Vector2(1560, 660));
+            const float step = 360;
+            for (int i = 0; i < players.Count; i++)
+            {
+                var (skin, color, name) = players[i];
+                var card = XpRawBox(g, Color.white, new Vector2((i - (players.Count - 1) / 2f) * step, -10), new Vector2(310, 420), sharp);
+                XpBorder(card.GetComponent<Image>(), XpField);
+                XpRawBox(card, color, new Vector2(0, 193), new Vector2(310, 34));
+                AddModel(Rect(card, new Vector2(0, 35), Vector2.one * 200), BallArt.CueMaterial(skin)).spin = true;
+                XpRawLabel(card, name, 28, Color.black, new Vector2(0, -135), new Vector2(290, 44), bold: true);
+            }
+
+            if (host && start != null) XpBtn(content, "Inizia", new Vector2(170, -370), new Vector2(280, 76), start, XpBtnStyle.Primary, 26);
+            XpBtn(content, "Esci", new Vector2(host && start != null ? -170 : 0, -370), new Vector2(280, 76), leave, XpBtnStyle.Normal, 26);
+            return;
+        }
         var full = Rect(root, Vector2.zero, Vector2.zero);
         Box(full, new Color(0, 0, 0, 0.35f), Vector2.zero, Vector2.zero, null);
         var top = Corner(full, new Vector2(0, 1));
@@ -1193,18 +1307,18 @@ public partial class GameUI : MonoBehaviour
 
         var center = Corner(full, new Vector2(0.5f, 0.5f));
         Label(center, "Codice partita", 28, new Color(1, 1, 1, 0.7f), new Vector2(0, 300), new Vector2(800, 40), shadow: true);
-        var codeBox = Box(center, White, new Vector2(0, 220), new Vector2(520, 110));
-        Label(codeBox, code, 72, Ink, Vector2.zero, new Vector2(520, 110), bold: true);
+        var codeBox0 = Box(center, White, new Vector2(0, 220), new Vector2(520, 110));
+        Label(codeBox0, code, 72, Ink, Vector2.zero, new Vector2(520, 110), bold: true);
         Btn(center, "Copia", Glass, White, new Vector2(345, 220), new Vector2(140, 110), () => { GUIUtility.systemCopyBuffer = code; Toast("Codice copiato"); }, round);
         Label(center, host ? "Condividilo con gli amici: entrano da Multiplayer > Entra" : "In attesa che l'host inizi la partita…", 26,
             new Color(1, 1, 1, 0.7f), new Vector2(0, 140), new Vector2(1200, 40), shadow: true);
 
         // one card per player: their cue ball (with skin), name, color strip
-        const float step = 200;
+        const float step0 = 200;
         for (int i = 0; i < players.Count; i++)
         {
             var (skin, color, name) = players[i];
-            var card = Box(center, new Color(0, 0, 0, 0.35f), new Vector2((i - (players.Count - 1) / 2f) * step, -20), new Vector2(180, 210));
+            var card = Box(center, new Color(0, 0, 0, 0.35f), new Vector2((i - (players.Count - 1) / 2f) * step0, -20), new Vector2(180, 210));
             Box(card, color, new Vector2(0, -95), new Vector2(180, 20));
             AddModel(Rect(card, new Vector2(0, 25), Vector2.one * 110), BallArt.CueMaterial(skin)).spin = true;
             Label(card, name, 22, White, new Vector2(0, -55), new Vector2(180, 30), bold: true);
@@ -1217,7 +1331,7 @@ public partial class GameUI : MonoBehaviour
     }
 
     // in-match scoreboard, top right
-    public void ShowMatchHud(string title, List<(Color color, string name, int score, bool finished)> players, string corner, string help)
+    public void ShowMatchHud(string title, List<(Color color, string name, int score)> players, string corner, string help)
     {
         Hide();
         var anchor = Corner(Rect(root, Vector2.zero, Vector2.zero), new Vector2(1, 1));
@@ -1227,45 +1341,15 @@ public partial class GameUI : MonoBehaviour
         Label(panel, corner, 22, new Color(1, 1, 1, 0.6f), new Vector2(150, h / 2 - 34), new Vector2(120, 40), TextAnchor.MiddleRight);
         for (int i = 0; i < players.Count; i++)
         {
-            var (color, name, score, finished) = players[i];
+            var (color, name, score) = players[i];
             float y = h / 2 - 84 - i * 46;
             Box(panel, color, new Vector2(-170, y), new Vector2(18, 18), circle);
-            Label(panel, name + (finished ? "  ✓" : ""), 24, finished ? new Color(1, 1, 1, 0.6f) : White, new Vector2(-150, y), new Vector2(260, 36), TextAnchor.MiddleLeft);
+            Label(panel, name, 24, White, new Vector2(-150, y), new Vector2(260, 36), TextAnchor.MiddleLeft);
             Label(panel, score.ToString(), 26, White, new Vector2(110, y), new Vector2(120, 36), TextAnchor.MiddleRight, true);
         }
         var bottom = Corner(Rect(root, Vector2.zero, Vector2.zero), new Vector2(0.5f, 0));
         Label(bottom, help, 22,
             new Color(1, 1, 1, 0.7f), new Vector2(0, 30), new Vector2(1600, 36), shadow: true);
-    }
-
-    // between rounds: one card per field piece with a live 3D preview (the piece built far away, a camera circling it into a texture),
-    // scattered over the screen in a random order (same `seed` = same layout, so it doesn't reshuffle when the screen is rebuilt)
-    public void ShowPiecePicker(List<(string name, string text)> pieces, int seed, Action<int> pick)
-    {
-        Hide();
-        var full = Rect(root, Vector2.zero, Vector2.zero);
-        Box(full, new Color(0, 0, 0, 0.55f), Vector2.zero, Vector2.zero, null);
-        var center = Corner(full, new Vector2(0.5f, 0.5f));
-        Label(center, "Scegli un pezzo di campo da attaccare al tavolo", 44, White, new Vector2(0, 470), new Vector2(1600, 60), bold: true, shadow: true);
-
-        int n = pieces.Count, cols = Mathf.Max(1, Mathf.CeilToInt(Mathf.Sqrt(n * 1.8f))), rows = (n + cols - 1) / cols;
-        float cellW = 1760f / cols, cellH = 820f / Mathf.Max(rows, 1);
-        var card = new Vector2(Mathf.Min(320, cellW - 30), Mathf.Min(260, cellH - 30));
-        var rng = new System.Random(seed);
-        var slots = Enumerable.Range(0, cols * rows).OrderBy(_ => rng.Next()).ToList();
-        for (int i = 0; i < n; i++)
-        {
-            int k = i, slot = slots[i];
-            var jitter = new Vector2((float)rng.NextDouble() - 0.5f, (float)rng.NextDouble() - 0.5f);
-            var pos = new Vector2((slot % cols - (cols - 1) / 2f) * cellW + jitter.x * (cellW - card.x),
-                                  -30 - (slot / cols - (rows - 1) / 2f) * cellH + jitter.y * (cellH - card.y));
-            var b = Btn(center, "", White, Ink, pos, card, () => pick(k), round);
-            b.transform.localRotation = Quaternion.Euler(0, 0, ((float)rng.NextDouble() - 0.5f) * 10);
-            var img = Rect(b.transform, new Vector2(0, 18), card - new Vector2(20, 56)).gameObject.AddComponent<RawImage>();
-            img.texture = PiecePreview(pieces[i].text, i);
-            img.raycastTarget = false;
-            Label(b.transform, pieces[i].name, 26, Ink, new Vector2(0, -card.y / 2 + 22), new Vector2(card.x, 36), bold: true);
-        }
     }
 
     void ClearPreviews()
@@ -1300,17 +1384,6 @@ public partial class GameUI : MonoBehaviour
         return rt;
     }
 
-    // while placing a piece / the pocket: what to do (top left), an optional "Salta" button, the controls at the bottom
-    public void ShowBuildHud(string line, string help, Action done, Action rotate = null)
-    {
-        Hide();
-        var full = Rect(root, Vector2.zero, Vector2.zero);
-        Label(Corner(full, new Vector2(0, 1)), line, 36, White, new Vector2(60, -60), new Vector2(1200, 50), TextAnchor.MiddleLeft, true, true);
-        if (done != null) Btn(Corner(full, new Vector2(1, 1)), "Salta", Glass, White, new Vector2(-160, -70), new Vector2(220, 80), done, round);
-        if (rotate != null) Btn(Corner(full, new Vector2(1, 1)), "Ruota", Glass, White, new Vector2(-160, -170), new Vector2(220, 80), rotate, round);
-        Label(Corner(full, new Vector2(0.5f, 0)), help, 22, new Color(1, 1, 1, 0.7f), new Vector2(0, 30), new Vector2(1600, 36), shadow: true);
-    }
-
     // short message in the top center, fades by itself
     public void Toast(string text)
     {
@@ -1319,7 +1392,7 @@ public partial class GameUI : MonoBehaviour
         Destroy(t.transform.parent.gameObject, 3);
     }
 
-    public void ShowStandings(string title, string subtitle, List<(Color color, string name, int roundPoints, int score, float time)> rows, Action menu)
+    public void ShowStandings(string title, string subtitle, List<(Color color, string name, int score)> rows, Action menu)
     {
         Hide();
         var dimmer = Box(root, new Color(0, 0, 0, 0.45f), Vector2.zero, Vector2.zero, null);
@@ -1331,12 +1404,11 @@ public partial class GameUI : MonoBehaviour
         Label(card, subtitle, 26, Grey, new Vector2(0, h / 2 - 120), new Vector2(w, 40));
         for (int i = 0; i < rows.Count; i++)
         {
-            var (color, name, roundPoints, score, time) = rows[i];
+            var (color, name, score) = rows[i];
             float y = h / 2 - 190 - i * 64;
             Box(card, Soft, new Vector2(0, y), new Vector2(w - 80, 54));
             Box(card, color, new Vector2(-w / 2 + 70, y), new Vector2(20, 20), circle);
             Label(card, $"{i + 1}. {name}", 28, Ink, new Vector2(-w / 2 + 95, y), new Vector2(380, 54), TextAnchor.MiddleLeft, true);
-            Label(card, float.IsNaN(time) ? "" : roundPoints > 0 ? $"+{roundPoints}  ·  " + (time < 0 ? "ultimo" : $"{(int)time / 60}:{(int)time % 60:00}") : "non finito", 24, Grey, new Vector2(110, y), new Vector2(220, 54));
             Label(card, score.ToString(), 32, Ink, new Vector2(w / 2 - 100, y), new Vector2(100, 54), TextAnchor.MiddleRight, true);
         }
         if (menu != null) Btn(card, "Menu", Worlds.ThemeOf(0).accent, Ink, new Vector2(0, -h / 2 + 70), new Vector2(260, 80), menu, round);
@@ -1567,6 +1639,7 @@ public partial class GameUI : MonoBehaviour
             }
             else if (esc) LeaveCues();
         }
+        else if (screen == Page.Slot) SlotInput(enter, esc);
         else if (screen is Page.MyLevels or Page.Community && esc) myLevelsBack?.Invoke();
         else if (screen == Page.Profile && esc) profileBack?.Invoke();
         else if (screen == Page.Social && esc) ShowHome();
@@ -1768,6 +1841,7 @@ public partial class GameUI : MonoBehaviour
         img.color = c;
         img.raycastTarget = false;
         if (sprite) { img.sprite = sprite; img.type = sprite == circle ? Image.Type.Simple : Image.Type.Sliced; }
+        if (InPc(parent)) XpBox(img, !sprite);
         return rt;
     }
 
@@ -1789,6 +1863,7 @@ public partial class GameUI : MonoBehaviour
         t.verticalOverflow = VerticalWrapMode.Overflow;
         t.raycastTarget = false;
         if (shadow) Outlined(t);
+        if (InPc(parent)) XpText(t);
         return t;
     }
 
@@ -1823,6 +1898,7 @@ public partial class GameUI : MonoBehaviour
             edge.effectColor = bg.a > 0.9f ? Color.Lerp(bg, Color.black, 0.45f) : new Color(0, 0, 0, 0.35f);
         }
         rt.gameObject.AddComponent<UiPress>();
+        if (InPc(parent)) XpButton(b, bg);
         return b;
     }
 

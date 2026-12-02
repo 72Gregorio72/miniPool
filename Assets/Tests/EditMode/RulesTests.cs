@@ -94,6 +94,20 @@ public class RulesTests
         Assert.AreEqual(Rules.Run.End.Win, run.EndShot(8, new[] { 8 }, None, 8, out _));
     }
 
+    [Test] public void Run_LostWhileAiming_AppliesFoulWithoutCountingAShot()
+    {
+        var run = new Rules.Run();
+        run.Begin(1);
+        run.Shot();
+        Assert.AreEqual(Rules.Run.End.Continue, run.EndShot(3, None, None, 8, out _));
+
+        Assert.AreEqual(Rules.Run.End.Forgiven, run.EndIdleLoss(0, 8, out _), "a cue lost between shots spends a foul");
+        Assert.AreEqual((1, 1, 0), (run.attempts, run.shots, run.foulsLeft), "no extra shot is counted");
+        Assert.AreEqual(Rules.Run.End.Continue, run.EndIdleLoss(BallArt.Grey, 8, out _), "a grey ball is harmless");
+        Assert.AreEqual(Rules.Run.End.Restart, run.EndIdleLoss(3, 8, out _), "a numbered ball lost with no fouls left restarts");
+        Assert.AreEqual((1, 1), (run.attempts, run.shots), "the idle loss did not count as a shot");
+    }
+
     [Test] public void SpendFoul_ForgivesUntilNoneLeft()
     {
         int left = 2;
@@ -136,33 +150,6 @@ public class RulesTests
         Assert.IsTrue(Rules.Evaluate(1, None, new[] { 5 }, target: 3).restart, "a numbered ball off the table");
         Assert.IsTrue(Rules.Evaluate(1, None, new[] { BallArt.Grey, 8 }, target: 3).restart, "the 8 off the table, not the target");
         Assert.IsFalse(Rules.Evaluate(1, new[] { 5 }, None, target: 3).restart, "numbered balls can still be potted");
-    }
-
-    [Test] public void Multiplayer_NoBallHit_IsFine()
-    {
-        var o = Rules.Evaluate(-1, None, None, noHitOk: true);
-        Assert.IsFalse(o.restart || o.win);
-        Assert.IsTrue(Rules.Evaluate(-1, new[] { 0 }, None, noHitOk: true).restart, "cue potted is still a foul");
-    }
-
-    [Test] public void Multiplayer_StartsMirrored()
-    {
-        Assert.AreEqual(new[] { 0.5f, -0.5f }, new[] { Rules.MirrorSlot(0, 2), Rules.MirrorSlot(1, 2) });
-        Assert.AreEqual(new[] { 0f, 1f, -1f }, new[] { Rules.MirrorSlot(0, 3), Rules.MirrorSlot(1, 3), Rules.MirrorSlot(2, 3) });
-        for (int n = 1; n <= 8; n++)
-        {
-            float sum = 0;
-            for (int i = 0; i < n; i++) sum += Rules.MirrorSlot(i, n);
-            Assert.AreEqual(0, sum, 1e-4f, $"{n} players: symmetric");
-        }
-    }
-
-    [Test] public void Multiplayer_LastOneLeftEndsTheRound()
-    {
-        Assert.IsTrue(Rules.RoundOver(1, 2), "one left, others finished: last, round over");
-        Assert.IsTrue(Rules.RoundOver(0, 3), "everyone finished");
-        Assert.IsFalse(Rules.RoundOver(2, 1), "two still playing");
-        Assert.IsFalse(Rules.RoundOver(1, 0), "alone from the start (or everyone else left): still has to pot");
     }
 
     static Rules.PoolShot Pool(int group, bool cleared, int firstHit, int[] potted, int[] lost = null, bool isBreak = false) =>
@@ -212,16 +199,6 @@ public class RulesTests
     {
         var o = Eval(8, new[] { 8, 0 }, None);
         Assert.IsTrue(o.restart && !o.win);
-    }
-
-    [Test] public void Multiplayer_EightsIgnoreOthersAndForeignCues()
-    {
-        Assert.IsFalse(Rules.Collide(8, 0, 8, 1), "8s pass through each other");
-        Assert.IsFalse(Rules.Collide(0, 1, 8, 0), "a cue cannot hit another player's 8");
-        Assert.IsTrue(Rules.Collide(8, 1, 0, 1), "own cue hits own 8");
-        Assert.IsTrue(Rules.Collide(0, 0, 0, 1), "cues hit each other");
-        Assert.IsTrue(Rules.Collide(8, 0, 3, -1), "8 hits object balls");
-        Assert.IsTrue(Rules.Collide(0, -1, 8, -1), "single player unchanged");
     }
 
     [Test] public void LevelText_RoundTripsThroughCells()
@@ -279,6 +256,46 @@ public class RulesTests
         Assert.IsTrue(s.foul && !s.over && s.respot, "9 potted with a foul: respotted");
         s = Rules.NineBall(1, 1, None, new[] { 9 });
         Assert.IsTrue(s.foul && s.respot, "9 off the table: foul and respot");
+    }
+
+    [Test] public void Snooker_RedThenColourThenRed()
+    {
+        var s = Rules.Snooker(1, 15, 1, new[] { 1, 1 }, None);
+        Assert.IsTrue(!s.foul && s.keepTurn && s.points == 2 && s.nextOn == 0, "two reds: 2 points, a colour next");
+        s = Rules.Snooker(0, 13, 7, new[] { 7 }, None);
+        Assert.IsTrue(!s.foul && s.points == 7 && s.nextOn == 1 && s.respot.Contains(7), "black after a red: respotted, a red next");
+        s = Rules.Snooker(1, 15, 1, None, None);
+        Assert.IsTrue(!s.keepTurn && !s.foul && s.nextOn == 1, "missed pot: turn passes, red for the other");
+        CollectionAssert.AreEqual(new[] { 2, 3, 4, 5, 6, 7 }, Rules.SnookerBallsOn(0));
+        Assert.AreEqual(147, Rules.SnookerRemaining(1, 15));
+        Assert.AreEqual(27, Rules.SnookerRemaining(2, 0));
+        Assert.AreEqual(7, Rules.SnookerRemaining(7, 0));
+    }
+
+    [Test] public void Snooker_FoulsGiveAtLeastFour()
+    {
+        var s = Rules.Snooker(1, 15, 1, new[] { 0 }, None);
+        Assert.IsTrue(s.foul && s.penalty == 4 && !s.keepTurn, "cue potted");
+        Assert.AreEqual(6, Rules.Snooker(1, 15, 6, None, None).penalty, "pink hit first when on a red");
+        Assert.AreEqual(7, Rules.Snooker(1, 15, 1, new[] { 1, 7 }, None).penalty, "black potted with a red");
+        s = Rules.Snooker(0, 10, 3, new[] { 5 }, None);
+        Assert.IsTrue(s.foul && s.penalty == 5 && s.respot.Contains(5), "nominated green (hit first), potted blue");
+        Assert.AreEqual(4, Rules.Snooker(1, 15, -1, None, None).penalty, "nothing hit");
+        Assert.IsTrue(Rules.Snooker(1, 15, 1, None, new[] { 1 }).foul, "red off the table");
+    }
+
+    [Test] public void Snooker_ClearanceInOrderAndFrameEnd()
+    {
+        var s = Rules.Snooker(1, 1, 1, new[] { 1 }, None);
+        Assert.AreEqual(0, s.nextOn, "last red potted: still a colour of choice");
+        s = Rules.Snooker(0, 0, 4, new[] { 4 }, None);
+        Assert.IsTrue(s.nextOn == 2 && s.respot.Contains(4), "colour after the last red is respotted, then yellow");
+        s = Rules.Snooker(2, 0, 2, new[] { 2 }, None);
+        Assert.IsTrue(s.nextOn == 3 && s.respot.Count == 0 && s.points == 2, "yellow stays down");
+        Assert.IsTrue(Rules.Snooker(3, 0, 4, None, None).foul, "brown hit before the green");
+        Assert.IsTrue(Rules.Snooker(7, 0, 7, new[] { 7 }, None).over, "final black");
+        s = Rules.Snooker(7, 0, 7, new[] { 0 }, None);
+        Assert.IsTrue(s.over && s.foul && s.penalty == 7, "foul on the final black ends the frame");
     }
 
     [Test] public void Title_OnePerWorldBeaten()

@@ -1,0 +1,89 @@
+# Skin della bianca (BallArt.Skins). Si modificano anche da Unity: MiniPool > Skin palline.
+# Una skin per riga:   nome | corpo | fascia | disegno | colore disegno | come si ottiene
+#   corpo, fascia     colori #RRGGBB (fascia = corpo: niente fascia)
+#   disegno           - (nessuno), pallini, strisce, mezza (metà sopra del colore), scacchi, zigzag, pois, anelli, stelle
+#   colore disegno    #RRGGBB, - se il disegno è -
+#   come si ottiene   libera | mondo N | corone-mondo N | difficile-mondo N | monete N | livelli N | livelli-difficile N
+#                     | corone N | segreto N | slot comune | slot noncomune | slot rara | slot leggendaria
+#   foto (facoltativo) foto <nome> = l'immagine Skins/Images/<nome>.png avvolta sulla palla al posto di colori e disegno
+#                     (equirettangolare 2:1; Tools/make_ball_skins.py, o Scegli foto… in MiniPool > Skin palline);
+#                     il corpo resta il colore della palla per i cubetti in buca
+# Slot machine: probabilità comune 62%, non comune 27%, rara 9%, leggendaria 2% (Gacha.Odds); le leggendarie brillano.
+# Chi possiede una skin la ritrova per nome: non rinominare quelle già in gioco. La prima riga è quella di partenza.
+Classica | #F7F5E6 | #F7F5E6 | - | - | libera
+Perla | #F2EBFF | #B894F2 | - | - | libera
+Oceano | #E0F5FF | #1A73E6 | - | - | libera
+Menta | #CCFFE6 | #1AB280 | - | - | libera
+Ciliegia | #FF596B | #FFF2F2 | - | - | libera
+Oro | #FFCC40 | #FFCC40 | - | - | libera
+Lava | #292121 | #FF6B0D | - | - | libera
+Notte | #1F1F38 | #9E6BFF | - | - | libera
+Smeraldo | #1A9461 | #FFC74C | - | - | mondo 1
+Reale | #6B1AAD | #FFCC33 | - | - | corone-mondo 1
+Ghiaccio | #D9F2FF | #8CCCFF | - | - | monete 150
+Pesca | #FFC79E | #FF8066 | - | - | monete 150
+Lime | #C7FF59 | #33991A | - | - | monete 200
+Corallo | #FF8073 | #1A99A6 | - | - | monete 300
+Fenicottero | #FFA6CC | #FF4C8C | - | - | monete 400
+Bronzo | #CC8040 | #CC8040 | - | - | monete 600
+Laguna | #33BFC7 | #FF9E40 | - | - | mondo 2
+Tramonto | #FF8C4C | #8C2680 | - | - | mondo 3
+Tempesta | #4C5973 | #FFE64C | - | - | livelli-difficile 5
+Vulcano | #400D0D | #FF4C00 | - | - | livelli-difficile 15
+Diamante | #E6FFFF | #66D9FF | - | - | livelli-difficile 30
+Corona | #FFD94C | #6B1AAD | - | - | corone 10
+Abisso | #0D1A40 | #33E6CC | - | - | difficile-mondo 1
+Fenice | #FF8C1A | #E61A1A | - | - | difficile-mondo 2
+Gentiluomo | #F2EBD1 | #0D4C2E | pallini | #FFC733 | segreto 1
+Murano | #33C7CC | #FF7359 | pallini | #FFFFFF | segreto 2
+Jackpot | #FFCC33 | #B20D26 | pallini | #0D0D14 | segreto 3
+Gesso | #F2EFE6 | #F2EFE6 | pois | #C9C2B0 | slot comune
+Ardesia | #5A6270 | #5A6270 | - | - | slot comune
+Sabbia | #E8D2A0 | #C9A66B | - | - | slot comune
+Cielo | #BFE3FF | #BFE3FF | strisce | #FFFFFF | slot comune
+Pistacchio | #C8E6A0 | #7FB24E | - | - | slot comune
+Lavanda | #D9C8F0 | #D9C8F0 | mezza | #A98BD9 | slot comune
+Cacao | #6B4A33 | #E8D2B0 | - | - | slot comune
+Limone | #FFF07A | #FFF07A | pois | #FFFFFF | slot comune
+Albicocca | #FFC08A | #FFFFFF | - | - | slot comune
+Salvia | #A7C4A0 | #A7C4A0 | anelli | #5E7F58 | slot comune
+Grafite | #3A3D44 | #9AA0AA | - | - | slot comune
+Fragola | #FF6F7D | #FF6F7D | pois | #FFE3E6 | slot comune | foto Fragola
+Nebbia | #DDE3E8 | #DDE3E8 | strisce | #B9C3CC | slot comune
+Rame | #C77B4A | #8C4A26 | - | - | slot comune
+Mirtillo | #4B4FA8 | #4B4FA8 | pois | #9EA2F0 | slot comune
+Avorio | #FFF8E7 | #E3C98F | - | - | slot comune
+Oliva | #8A8F3C | #8A8F3C | mezza | #C9CC7A | slot comune
+Cobalto | #2457C5 | #FFFFFF | - | - | slot comune
+Rosa | #FFC2D6 | #FFC2D6 | strisce | #FFFFFF | slot comune
+Tabacco | #9C6B3E | #5A3A1E | anelli | #E8C38A | slot comune
+Scacchiera | #FFFFFF | #FFFFFF | scacchi | #1A1A1A | slot noncomune
+Arlecchino | #FF4D4D | #FF4D4D | scacchi | #FFD23F | slot noncomune
+Zebra | #F5F5F5 | #F5F5F5 | strisce | #111111 | slot noncomune | foto Zebra
+Tigre | #FF8C1A | #FF8C1A | strisce | #1A1A1A | slot noncomune | foto Tigre
+Fulmine | #2B2F4A | #2B2F4A | zigzag | #FFE14D | slot noncomune
+Anguria | #3FA34D | #FF5A6E | pois | #1A1A1A | slot noncomune | foto Anguria
+Caramella | #FFFFFF | #FF7AB8 | anelli | #7AD8FF | slot noncomune
+Marinaio | #FFFFFF | #1D3E8A | zigzag | #E8323C | slot noncomune
+Pavone | #0F7D7A | #2E3FB0 | pois | #FFC83D | slot noncomune | foto Pavone
+Ciclamino | #C2185B | #FFFFFF | zigzag | #C2185B | slot noncomune
+Galassia | #1A1240 | #3A1F7A | stelle | #FFE680 | slot rara | foto Galassia
+Aurora | #14B8A6 | #7C3AED | zigzag | #F0FDFA | slot rara
+Barriera | #FF6B4A | #00A6A6 | pois | #FFE14D | slot rara
+Cometa | #0B1E3F | #FF4D2E | stelle | #FFFFFF | slot rara
+Ossidiana | #111114 | #7DF9FF | anelli | #7DF9FF | slot rara
+Supernova | #FFB000 | #FF3D00 | stelle | #FFFFFF | slot leggendaria | foto Supernova
+Drago | #0A0A0A | #00E676 | zigzag | #FFD700 | slot leggendaria | foto Drago
+Arancia | #FF8C1A | #FF8C1A | - | - | slot comune | foto Arancia
+Bowling | #2F5BD3 | #2F5BD3 | - | - | slot comune | foto Bowling
+Zucca | #F07D1E | #F07D1E | - | - | slot comune | foto Zucca
+Luna | #B8B8B4 | #B8B8B4 | - | - | slot noncomune | foto Luna
+Basket | #E06A1F | #E06A1F | - | - | slot noncomune | foto Basket
+Tennis | #C8E03A | #C8E03A | - | - | slot noncomune | foto Tennis
+Coccinella | #E0262B | #E0262B | - | - | slot noncomune | foto Coccinella
+Terra | #3E9B3A | #1F5CB0 | - | - | slot rara | foto Terra
+Giove | #D2A577 | #D2A577 | - | - | slot rara | foto Giove
+Calcio | #F7F7F7 | #F7F7F7 | - | - | slot rara | foto Calcio
+Occhio | #FBFBF8 | #FBFBF8 | - | - | slot rara | foto Occhio
+Faccina | #FFD23F | #FFD23F | - | - | slot rara | foto Faccina
+Discoteca | #C8CCD8 | #C8CCD8 | - | - | slot leggendaria | foto Discoteca

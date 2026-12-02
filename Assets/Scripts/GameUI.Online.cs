@@ -1,11 +1,9 @@
 using System;
 using UnityEngine;
 
-// online screens added for quick match and reconnection (the rest of the multiplayer UI is in GameUI.cs)
+// online screen for reconnection (the rest of the multiplayer UI is in GameUI.cs)
 public partial class GameUI
 {
-    public Action onQuick; // Multiplayer > "Partita rapida": an open match of strangers, or a new public one
-
     // client whose connection dropped: the match stays underneath, dimmed, while it tries to get back in
     public void ShowReconnecting(Action leave)
     {

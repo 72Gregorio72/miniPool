@@ -131,8 +131,110 @@ public partial class GameUI
     {
         Hide();
         corner = sharp;
-        myLevelsBack = OnPc(3) ? () => ShowMultiplayer(null) : e.ShowList;
+        bool pc = OnPc(3);
+        myLevelsBack = pc ? () => ShowMultiplayer(null) : e.ShowList;
         screen = Page.Community;
+        if (pc)
+        {
+            int pages = list != null && list.Count > 0 ? (list.Count + CardsPerPage - 1) / CardsPerPage : 1;
+            communityPage = Mathf.Clamp(communityPage, 0, pages - 1);
+            string stLeft = list == null ? "Carico i livelli…" : $"{list.Count} livelli";
+            string stRight = list != null && list.Count > 0 ? $"{communityPage + 1} / {pages}" : "";
+            XpShell(stLeft, stRight, out var tool, out var pane, out var content, 410);
+            XpToolBtn(tool, "Desktop", 95, 150, ShowDesktop);
+            XpToolBtn(tool, "Aggiorna", 255, 145, e.ShowCommunity);
+            XpToolBtn(tool, "★ Sfida del giorno", 460, 235, e.PlayDaily, XpBtnStyle.Gold);
+            XpToolBtn(tool, "Biliardo Online", 685, 185, () => ShowMultiplayer(null));
+            XpToolBtn(tool, "I miei livelli", 875, 165, e.ShowList);
+            XpToolBtn(tool, "Esci dal PC", -115, 185, ShowHome);
+
+            var c1 = XpTaskCard(pane, "Ordina per", 20, 290, 370);
+            var sorts = Community.Sorts;
+            for (int i = 0; i < sorts.Length; i++)
+            {
+                var key = sorts[i].key;
+                XpBtn(c1, sorts[i].label, new Vector2(0, 74 - i * 68), new Vector2(326, 56),
+                    () => { communityPage = 0; e.SortCommunity(key); }, e.communitySort == key ? XpBtnStyle.Blue : XpBtnStyle.Normal, 22);
+            }
+
+            var c2 = XpTaskCard(pane, "Sfida del giorno", 334, 230, 370);
+            var dLbl = XpRawLabel(c2, "Un livello al giorno: vincilo per ottenere monete extra!", 19, Color.black, new Vector2(0, 34), new Vector2(326, 76));
+            dLbl.horizontalOverflow = HorizontalWrapMode.Wrap;
+            dLbl.verticalOverflow = VerticalWrapMode.Truncate;
+            XpBtn(c2, "★ Gioca", new Vector2(0, -48), new Vector2(326, 56), e.PlayDaily, XpBtnStyle.Gold, 22);
+
+            if (list == null)
+            {
+                var box = XpRawBox(content, Color.white, Vector2.zero, new Vector2(1560, 880), sharp);
+                XpBorder(box.GetComponent<Image>(), XpField);
+                XpRawLabel(box, "Carico i livelli…", 32, Grey, Vector2.zero, new Vector2(1200, 60), bold: true);
+                return;
+            }
+            if (list.Count == 0)
+            {
+                var box = XpRawBox(content, Color.white, Vector2.zero, new Vector2(1560, 880), sharp);
+                XpBorder(box.GetComponent<Image>(), XpField);
+                var emptyLbl = XpRawLabel(box, "Nessun livello pubblicato: sii il primo! (Crea livelli > Pubblica)", 28, Grey, Vector2.zero, new Vector2(1380, 90));
+                emptyLbl.horizontalOverflow = HorizontalWrapMode.Wrap;
+                return;
+            }
+
+            var shown = list.Skip(communityPage * CardsPerPage).Take(CardsPerPage).ToList();
+            for (int i = 0; i < shown.Count; i++)
+            {
+                var l = shown[i];
+                var date = DateTimeOffset.FromUnixTimeMilliseconds(l.date).LocalDateTime.ToString("dd/MM/yyyy");
+                const float w = 524, h = 406;
+                var pos = new Vector2((i % 3 - 1) * 546, i < 3 ? 248 : -178);
+                var card = XpRawBox(content, XpGroupBg, pos, new Vector2(w, h), sharp);
+                XpBorder(card.GetComponent<Image>(), XpField);
+                var hdr = XpRawBox(card, XpCardBody, new Vector2(0, h / 2 - 24), new Vector2(w, 48));
+                XpRawBox(hdr, XpField, new Vector2(0, -23), new Vector2(w, 2));
+                var titleLbl = XpRawLabel(hdr, l.name, 23, XpBlueText, new Vector2(-w / 2 + 16, 0), new Vector2(l.mine ? w - 110 : w - 32, 42), TextAnchor.MiddleLeft, true);
+                Fit(titleLbl, 15);
+                if (l.mine)
+                {
+                    var badge = XpRawBox(hdr, XpHover, new Vector2(w / 2 - 50, 0), new Vector2(76, 30), sharp);
+                    XpRawLabel(badge, "Tuo", 17, Color.white, Vector2.zero, new Vector2(72, 28), bold: true);
+                }
+                XpRawLabel(card, $"di {l.author} · {date}", 18, Grey, new Vector2(-w / 2 + 16, h / 2 - 66), new Vector2(w - 32, 28), TextAnchor.MiddleLeft);
+
+                var frame = XpRawBox(card, new Color(0.08f, 0.1f, 0.14f), new Vector2(-115, -6), new Vector2(268, 178), sharp);
+                XpBorder(frame.GetComponent<Image>(), XpField);
+                try
+                {
+                    var img = Rect(frame, Vector2.zero, new Vector2(262, 172)).gameObject.AddComponent<RawImage>();
+                    img.texture = PiecePreview(l.text ?? "", i);
+                    img.raycastTarget = false;
+                }
+                catch (Exception) { XpRawLabel(frame, "?", 56, Grey, Vector2.zero, new Vector2(262, 172), bold: true); }
+
+                XpBtn(card, "▶ Gioca", new Vector2(142, 52), new Vector2(196, 54), () => e.PlayCommunity(l, list), XpBtnStyle.Primary, 22);
+                var likeBtn = XpBtn(card, $"♥ {l.likes}", new Vector2(142, -10), new Vector2(196, 52), () => e.Like(l, list), XpBtnStyle.Normal, 22);
+                if (l.liked)
+                {
+                    var lImg = likeBtn.GetComponent<Image>();
+                    lImg.sprite = sharp;
+                    lImg.color = new Color(1f, 0.8f, 0.84f);
+                }
+                XpBtn(card, "Salva copia", new Vector2(142, -72), new Vector2(196, 52), () => e.SaveCopy(l), XpBtnStyle.Normal, 20);
+
+                XpRawLabel(card, $"▶ {l.plays} partite", 19, Grey, new Vector2(-w / 2 + 16, -164), new Vector2(220, 38), TextAnchor.MiddleLeft, true);
+                if (!string.IsNullOrEmpty(l.authorId))
+                    XpBtn(card, "Autore", new Vector2(18, -164), new Vector2(118, 42), () => OpenProfile(l.authorId, () => ShowCommunity(e, list)), XpBtnStyle.Normal, 19);
+                if (l.mine) XpConfirmBtn(card, "Ritira", new Vector2(146, -164), new Vector2(118, 42), () => e.Unpublish(l, list));
+                else if (l.reported) XpRawLabel(card, "Segnalato", 18, Grey, new Vector2(146, -164), new Vector2(118, 42), bold: true);
+                else XpConfirmBtn(card, "Segnala", new Vector2(146, -164), new Vector2(118, 42), () => e.Report(l, list));
+            }
+            if (pages > 1)
+            {
+                if (communityPage > 0) XpBtn(content, "‹", new Vector2(-120, -436), new Vector2(64, 50), () => { communityPage--; ShowCommunity(e, list); }, XpBtnStyle.Normal, 32);
+                XpRawLabel(content, $"{communityPage + 1} / {pages}", 24, Color.black, new Vector2(0, -436), new Vector2(160, 50), bold: true);
+                if (communityPage < pages - 1) XpBtn(content, "›", new Vector2(120, -436), new Vector2(64, 50), () => { communityPage++; ShowCommunity(e, list); }, XpBtnStyle.Normal, 32);
+            }
+            return;
+        }
+
         var full = Rect(root, Vector2.zero, Vector2.zero);
         Box(full, new Color(0, 0, 0, 0.55f), Vector2.zero, Vector2.zero, null);
         var top = Corner(full, new Vector2(0, 1));
@@ -144,22 +246,22 @@ public partial class GameUI
         Btn(tr, "★ Sfida del giorno", Worlds.ThemeOf(0).accent, Ink, new Vector2(-700, -80), new Vector2(320, 70), e.PlayDaily, corner);
 
         var c = Corner(full, new Vector2(0.5f, 0.5f));
-        var sorts = Community.Sorts;
-        for (int i = 0; i < sorts.Length; i++)
+        var sorts0 = Community.Sorts;
+        for (int i = 0; i < sorts0.Length; i++)
         {
-            var key = sorts[i].key;
+            var key = sorts0[i].key;
             bool on = e.communitySort == key;
-            CardBtn(c, sorts[i].label, on ? Online : Glass, on ? Ink : White, new Vector2((i - 1) * 300, 300), new Vector2(280, 72), () => { communityPage = 0; e.SortCommunity(key); }, 28);
+            CardBtn(c, sorts0[i].label, on ? Online : Glass, on ? Ink : White, new Vector2((i - 1) * 300, 300), new Vector2(280, 72), () => { communityPage = 0; e.SortCommunity(key); }, 28);
         }
         if (list == null) { Label(c, "Carico i livelli…", 40, White, new Vector2(0, 60), new Vector2(1200, 60), bold: true, shadow: true); return; }
         if (list.Count == 0) { Label(c, "Nessun livello pubblicato: sii il primo! (Crea livelli > Pubblica)", 34, White, new Vector2(0, 60), new Vector2(1400, 60), shadow: true); return; }
 
-        int pages = (list.Count + CardsPerPage - 1) / CardsPerPage;
-        communityPage = Mathf.Clamp(communityPage, 0, pages - 1);
-        var shown = list.Skip(communityPage * CardsPerPage).Take(CardsPerPage).ToList();
-        for (int i = 0; i < shown.Count; i++)
+        int pages0 = (list.Count + CardsPerPage - 1) / CardsPerPage;
+        communityPage = Mathf.Clamp(communityPage, 0, pages0 - 1);
+        var shown0 = list.Skip(communityPage * CardsPerPage).Take(CardsPerPage).ToList();
+        for (int i = 0; i < shown0.Count; i++)
         {
-            var l = shown[i];
+            var l = shown0[i];
             var date = DateTimeOffset.FromUnixTimeMilliseconds(l.date).LocalDateTime.ToString("dd/MM/yyyy");
             var card = LevelCard(c, CardSpot(i), l.text ?? "", i, l.name, $"di {l.author} · {date}", l.mine ? "Tuo" : null, Online);
             CardBtn(card, "▶ Gioca", Worlds.ThemeOf(0).accent, Ink, new Vector2(150, 62), new Vector2(210, 54), () => e.PlayCommunity(l, list), 24);
@@ -172,7 +274,7 @@ public partial class GameUI
             if (!string.IsNullOrEmpty(l.authorId)) // the author's profile (back here)
                 CardBtn(card, "Autore", Glass, White, new Vector2(65, -140), new Vector2(120, 44), () => OpenProfile(l.authorId, () => ShowCommunity(e, list)), 18);
         }
-        Pager(c, new Vector2(600, -505), communityPage, pages, d => { communityPage += d; ShowCommunity(e, list); });
+        Pager(c, new Vector2(600, -505), communityPage, pages0, d => { communityPage += d; ShowCommunity(e, list); });
     }
 
     // ---------- editor HUD ----------

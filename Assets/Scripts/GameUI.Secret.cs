@@ -27,6 +27,6 @@ public partial class GameUI
     }
 
     // coins (spent on skins) and crowns (only a counter) at the top right: skins, cues, results
-    void Wallet() => Label(Corner(root, new Vector2(1, 1)), $"Monete: {GameManager.Coins}   ·   Corone: {GameManager.CrownTotal}", 34,
+    UnityEngine.UI.Text Wallet() => Label(Corner(root, new Vector2(1, 1)), $"Monete: {GameManager.Coins}   ·   Corone: {GameManager.CrownTotal}", 34,
         new Color(1f, 0.85f, 0.4f), new Vector2(-300, -45), new Vector2(560, 50), TextAnchor.MiddleRight, true, true);
 }

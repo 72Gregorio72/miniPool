@@ -27,6 +27,11 @@ public partial class GameManager : MonoBehaviour
     int livesUsed;
     // every checkpoint of this run, oldest (the start) first: the last is the one a foul goes back to, Back goes further
     readonly List<(List<(Ball b, Vector3 pos, Quaternion rot, Vector3 scale, Vector2Int? cell)> balls, float time, int shots, int foulsLeft)> checkpoints = new();
+    // Keep the clean-shot state while aiming: a moving hazard can kill a ball before the next shot commits its checkpoint.
+    List<(Ball b, Vector3 pos, Quaternion rot, Vector3 scale, Vector2Int? cell)> pendingBalls;
+    float pendingTime;
+    int pendingShots, pendingFoulsLeft;
+    bool hasPendingCheckpoint;
     bool takeCheckpoint; // next shot saves the checkpoint (start, or after a clean shot)
     bool checkpointIsStart => checkpoints.Count == 1;
     bool atCheckpoint; // the balls are where the checkpoint has them: nothing to undo
@@ -119,7 +124,15 @@ public partial class GameManager : MonoBehaviour
     static readonly Dictionary<int, int> pars = new(); // skin checks ask for every level's par often
     public static int Par(int index) => pars.TryGetValue(index, out int p) ? p
         : pars[index] = Resources.Load<TextAsset>($"Levels/level{index:00}") is { } t ? LevelBuilder.ParOf(t.text) : 0;
-    public static bool Crown(int index) => Rules.Crown(Best(index), Par(index));
+    public static bool Crown(int index) => DebugCrowns || Rules.Crown(Best(index), Par(index));
+
+    /// <summary>Debug (home button, editor / Development builds only): every level counts as crowned. Nothing is saved
+    /// as a record: turned off, the real crowns are back.</summary>
+    public static bool DebugCrowns
+    {
+        get => Debug.isDebugBuild && PlayerPrefs.GetInt("MiniPool.debug.crowns", 0) == 1;
+        set { PlayerPrefs.SetInt("MiniPool.debug.crowns", value ? 1 : 0); PlayerPrefs.Save(); }
+    }
 
     // every level of the 0-based world passes `done` (Beaten, Crown, HardDone): unlocks skins (BallArt.Req)
     public static bool WorldDone(int world, System.Func<int, bool> done) =>
@@ -174,11 +187,9 @@ public partial class GameManager : MonoBehaviour
         mp = gameObject.AddComponent<MultiplayerGame>();
         mp.ui = ui;
         mp.game = this;
-        string Golf() => LevelBuilder.GoalToEight(Resources.Load<TextAsset>($"Levels/level{levels.FirstOrDefault():00}")?.text, Worlds.BallOf(levels.FirstOrDefault()));
-        ui.onHost = () => mp.Host(Golf());
-        ui.onQuick = () => mp.Quick(Golf()); // quick match = minigolf only
-        ui.onHostPool = () => mp.Host(Resources.Load<TextAsset>("PoolTable")?.text, pool: true);
-        ui.onHostNine = () => mp.Host(Resources.Load<TextAsset>("PoolTable")?.text, pool: true, nine: true);
+        ui.onHost = g => mp.Host(g);
+        ui.onQuick = mp.Quick;
+        ui.onBot = mp.VsComputer;
         ui.onJoin = mp.Join;
         editor = gameObject.AddComponent<LevelEditor>();
         editor.game = this;
@@ -318,6 +329,7 @@ public partial class GameManager : MonoBehaviour
         startSpot.Clear();
         foreach (var b in level.balls)
             if (b.number == 0 || b.number == Goal) startSpot[b.number] = b.transform.position;
+        CapturePendingCheckpoint();
         SetupCamera(LevelBuilder.CueAngleOf(text));
         SetState(State.Aiming);
     }
@@ -400,8 +412,9 @@ public partial class GameManager : MonoBehaviour
     {
         if (takeCheckpoint)
         {
-            checkpoints.Add((level.balls.Select(b => (b, b.transform.position, b.transform.rotation, b.transform.localScale, b.cell)).ToList(), level.time, run.shots, run.foulsLeft));
+            checkpoints.Add((SnapshotBalls(), level.time, run.shots, run.foulsLeft));
             takeCheckpoint = false;
+            hasPendingCheckpoint = false;
         }
         atCheckpoint = false;
         firstHit = -1;
@@ -465,6 +478,18 @@ public partial class GameManager : MonoBehaviour
             var p = focus.transform.position;
             cueCtl.orbit.follow = new Vector3(p.x, Mathf.Max(p.y, level.floor * LevelBuilder.FloorStep + Ball.Radius), p.z);
         }
+        if (state == State.Aiming)
+        {
+            var fallen = level.balls.FirstOrDefault(b => b.gameObject.activeSelf && b.pocket == null
+                && b.number != BallArt.Grey && b.transform.position.y <= level.floor * LevelBuilder.FloorStep - 0.6f);
+            if (fallen)
+            {
+                CommitPendingCheckpoint();
+                fallen.gameObject.SetActive(false);
+                ResolveIdleLoss(fallen.number);
+            }
+            return false;
+        }
         if (state != State.Rolling) return false;
 
         // slow motion while the level's ball rolls into a pocket (single player only: online the clock is the host's)
@@ -482,6 +507,50 @@ public partial class GameManager : MonoBehaviour
         return true;
     }
 
+    List<(Ball b, Vector3 pos, Quaternion rot, Vector3 scale, Vector2Int? cell)> SnapshotBalls() =>
+        level.balls.Select(b => (b, b.transform.position, b.transform.rotation, b.transform.localScale, b.cell)).ToList();
+
+    void CapturePendingCheckpoint()
+    {
+        pendingBalls = SnapshotBalls();
+        pendingTime = level.time;
+        pendingShots = run.shots;
+        pendingFoulsLeft = run.foulsLeft;
+        hasPendingCheckpoint = true;
+    }
+
+    void CommitPendingCheckpoint()
+    {
+        if (!takeCheckpoint || !hasPendingCheckpoint) return;
+        checkpoints.Add((pendingBalls, pendingTime, pendingShots, pendingFoulsLeft));
+        takeCheckpoint = false;
+        hasPendingCheckpoint = false;
+    }
+
+    void ResolveIdleLoss(int ball)
+    {
+        var end = run.EndIdleLoss(ball, Goal, out _);
+        if (end == Rules.Run.End.Restart)
+        {
+            Sfx.Play(Sfx.Kind.Fail, 1);
+            RewindPastFailedShot();
+            return;
+        }
+        if (end == Rules.Run.End.Forgiven)
+        {
+            Sfx.Play(Sfx.Kind.Fail, 1);
+            RestoreFoulBalls();
+        }
+        level.balls.RemoveAll(b => !b.gameObject.activeSelf);
+    }
+
+    void RewindPastFailedShot()
+    {
+        bool hasPrevious = checkpoints.Count > 1;
+        if (hasPrevious) checkpoints.RemoveAt(checkpoints.Count - 1);
+        Rewind(back: hasPrevious);
+    }
+
     void EndShot()
     {
         if (replay == null) rec?.Add(Replay.Kind.End);
@@ -489,20 +558,14 @@ public partial class GameManager : MonoBehaviour
         if (end == Rules.Run.End.Restart)
         {
             Sfx.Play(Sfx.Kind.Fail, 1);
-            Rewind();
+            if (lost.Any(n => n != BallArt.Grey)) RewindPastFailedShot();
+            else Rewind();
             return;
         }
         if (end == Rules.Run.End.Forgiven) // the run goes on from here; without the cue or the level ball it couldn't
         {
             Sfx.Play(Sfx.Kind.Fail, 1);
-            foreach (var b in level.balls)
-                if (!b.gameObject.activeSelf && startSpot.TryGetValue(b.number, out var spot))
-                {
-                    // shortcut: no check for a ball sitting on the spot (the physics pushes them apart); find a free spot if it shows
-                    b.Stop();
-                    b.transform.position = spot;
-                    b.gameObject.SetActive(true);
-                }
+            RestoreFoulBalls();
         }
 
         // no restart: object balls that left the table (potted or lost) are gone; they wait hidden (children of the level) for a rewind
@@ -513,8 +576,24 @@ public partial class GameManager : MonoBehaviour
             Win();
             return;
         }
-        if (end == Rules.Run.End.Continue) takeCheckpoint = true; // only a clean shot is a checkpoint
+        if (end == Rules.Run.End.Continue)
+        {
+            takeCheckpoint = true; // only a clean shot is a checkpoint
+            CapturePendingCheckpoint();
+        }
         SetState(State.Aiming);
+    }
+
+    void RestoreFoulBalls()
+    {
+        foreach (var b in level.balls)
+            if (!b.gameObject.activeSelf && startSpot.TryGetValue(b.number, out var spot))
+            {
+                // shortcut: no check for a ball sitting on the spot (the physics pushes them apart); find a free spot if it shows
+                b.Stop();
+                b.transform.position = spot;
+                b.gameObject.SetActive(true);
+            }
     }
 
     /// <summary>Undo (Backspace / touch button): back to the checkpoint like a foul, using a life (free if it is the start).
@@ -562,6 +641,7 @@ public partial class GameManager : MonoBehaviour
         run.shots = shots;
         run.foulsLeft = foulsLeft;
         atCheckpoint = true;
+        hasPendingCheckpoint = false;
         if (!checkpointIsStart || back) livesUsed++;
         if (back) ui.Toast($"Checkpoint precedente: vita usata ({livesUsed})");
         else if (undo) ui.Toast(checkpointIsStart ? "Tiro annullato" : $"Tiro annullato: vita usata ({livesUsed})");

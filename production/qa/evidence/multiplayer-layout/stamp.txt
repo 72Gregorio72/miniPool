@@ -1,0 +1,3 @@
+﻿Reviewed-Content-Hash: D:/Unity/Projects/MiniPool/MiniPool/Assets/Scripts/GameUI.cs 111b4893d30b25325508f48dcf67ab518f0326e0
+Reviewed-Content-Hash: D:/Unity/Projects/MiniPool/MiniPool/Assets/Scripts/GameUI.Xp.cs c8425caab8ca37e1f7994aa6d925eca6bde6b466
+Reviewed-Content-Hash: D:/Unity/Projects/MiniPool/MiniPool/Assets/Resources/Lang/en.txt ef303850b95d12a7046d1d599807cb7bef0b5cd7

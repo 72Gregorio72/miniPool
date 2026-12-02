@@ -20,35 +20,24 @@ public partial class GameUI
         return true;
     }
 
-    /// <summary>The page goes on the PC's monitor, tab `tab` lit (0 Gioca, 1 Amici, 2 Online, 3 Community).</summary>
-    bool OnPc(int tab)
+    /// <summary>The page goes in the PC's XP window as app `app` (0 Biliardo Online, 1 Amici, 2 Online, 3 Community; -1 = desktop).</summary>
+    bool OnPc(int app)
     {
         if (!view || !OnSurface(view.pcScreen)) return false;
-        if (view.pcTabs != null)
-            for (int i = 0; i < view.pcTabs.Length; i++)
-                if (view.pcTabs[i] && view.pcTabs[i].targetGraphic is { } g) g.color = i == tab ? new Color(1, 0.78f, 0.3f, 0.9f) : new Color(1, 1, 1, 0.12f);
+        XpShow(app);
         return true;
     }
 
     bool OnRoomScreen => root != screenRoot;
 
-    // the room's screens get their camera (clicks) and the PC its tabs, once
+    // the room's screens get their camera (clicks) and the PC its XP desktop, once
     void WireRoom()
     {
         screenRoot = root;
         if (!view) return;
         foreach (var s in new[] { view.posterScreen, view.pcScreen })
             if (s && s.GetComponentInParent<Canvas>() is { } c) c.worldCamera = cam;
-        Action[] tabs = { () => ShowMultiplayer(null), ShowFriends, () => ShowOnlinePlayers(""), () => onCommunity?.Invoke(), ShowHome };
-        if (view.pcTabs != null)
-            for (int i = 0; i < view.pcTabs.Length && i < tabs.Length; i++)
-                if (view.pcTabs[i])
-                {
-                    var a = tabs[i];
-                    view.pcTabs[i].onClick.AddListener(() => { Sfx.Play(Sfx.Kind.Click, 1); a(); });
-                    if (!view.pcTabs[i].GetComponent<UiPress>()) view.pcTabs[i].gameObject.AddComponent<UiPress>();
-                }
-        Lang.Apply(view.pcScreen ? view.pcScreen.parent : null);
+        BuildXp();
     }
 
     /// <summary>"Crea livelli" / Esc on the community: back where it came from.</summary>
@@ -126,12 +115,7 @@ public partial class GameUI
             Poster(posterCache, null, null);
             root = keep;
         }
-        if (view.pcScreen && root != view.pcScreen && view.pcScreen.childCount == 0)
-        {
-            var c = Corner(Rect(view.pcScreen, Vector2.zero, Vector2.zero), new Vector2(0.5f, 0.5f));
-            Label(c, "MiniPool Social", 120, White, new Vector2(0, 80), new Vector2(1600, 150), bold: true, f: TitleFont);
-            Label(c, "Gioca online, sfida i tuoi amici, prova i livelli della community", 40, new Color(1, 1, 1, 0.75f), new Vector2(0, -40), new Vector2(1600, 60));
-        }
+        XpUpdate(); // the PC at rest: its desktop
     }
 
     async void FetchPoster()
@@ -290,8 +274,87 @@ public partial class GameUI
     InputField SocialPage(int tab, string title, List<Social.Player> list, string empty = null)
     {
         Hide();
-        OnPc(tab);
+        bool pc = OnPc(tab);
         screen = Page.Social;
+        if (pc)
+        {
+            string st = list == null ? "Carico…" : $"{list.Count} giocatori";
+            XpShell(st, title, out var tool, out var pane, out var content);
+            InputField searchBox = null;
+            XpToolBtn(tool, "Desktop", 95, 150, ShowDesktop);
+            XpToolBtn(tool, "Aggiorna", 255, 145, () => { if (tab == 1) ShowFriends(); else ShowOnlinePlayers(searchBox ? searchBox.text : ""); });
+            XpToolBtn(tool, "Amici", 415, 140, ShowFriends, tab == 1 ? XpBtnStyle.Blue : XpBtnStyle.Normal);
+            XpToolBtn(tool, "Giocatori online", 600, 200, () => ShowOnlinePlayers(""), tab == 2 ? XpBtnStyle.Blue : XpBtnStyle.Normal);
+            XpToolBtn(tool, "Biliardo Online", 810, 190, () => ShowMultiplayer(null));
+            XpToolBtn(tool, "Esci dal PC", -115, 185, ShowHome);
+
+            var c1 = XpTaskCard(pane, title, 20, 250);
+            var desc = XpRawLabel(c1, tab == 1 ? "Invita un amico a giocare o guarda il suo profilo."
+                : "Cerca giocatori connessi adesso, aggiungili agli amici o invitali.", 20, Color.black, new Vector2(0, 32), new Vector2(344, 84));
+            desc.horizontalOverflow = HorizontalWrapMode.Wrap;
+            desc.verticalOverflow = VerticalWrapMode.Truncate;
+            if (tab == 1) XpBtn(c1, "Giocatori online", new Vector2(0, -56), new Vector2(344, 54), () => ShowOnlinePlayers(""), XpBtnStyle.Blue, 21);
+            else XpBtn(c1, "Amici", new Vector2(0, -56), new Vector2(344, 54), ShowFriends, XpBtnStyle.Blue, 21);
+
+            var c2 = XpTaskCard(pane, "Il mio stato", 294, 130);
+            XpRawBox(c2, new Color(0.2f, 0.72f, 0.25f), new Vector2(-130, 0), new Vector2(22, 22), circle);
+            XpRawLabel(c2, "Online", 22, Color.black, new Vector2(-104, 0), new Vector2(220, 36), TextAnchor.MiddleLeft, true);
+
+            if (tab == 2)
+            {
+                var bar = XpRawBox(content, XpGroupBg, new Vector2(0, 424), new Vector2(1560, 82), sharp);
+                XpBorder(bar.GetComponent<Image>(), XpGroupBorder);
+                XpRawLabel(bar, "Cerca:", 22, XpBlueText, new Vector2(-745, 0), new Vector2(120, 44), TextAnchor.MiddleLeft, true);
+                searchBox = XpInputField(bar, "Cerca un nome", new Vector2(-85, 0), new Vector2(1020, 56), 25);
+                var f = searchBox;
+                XpBtn(bar, "Cerca", new Vector2(580, 0), new Vector2(220, 56), () => ShowOnlinePlayers(f.text), XpBtnStyle.Blue, 22);
+                searchBox.onSubmit.AddListener(ShowOnlinePlayers);
+            }
+
+            var listBody = XpListView(content, tab == 2 ? new Vector2(0, -45) : Vector2.zero,
+                tab == 2 ? new Vector2(1560, 820) : new Vector2(1560, 910),
+                ("Giocatore", -730, 740, TextAnchor.MiddleLeft), ("Azioni", 360, 700, TextAnchor.MiddleCenter));
+
+            if (list == null) { XpRawLabel(listBody, "Carico…", 30, Grey, new Vector2(0, 30), new Vector2(1200, 50), bold: true); return searchBox; }
+            if (list.Count == 0)
+            {
+                var eLbl = XpRawLabel(listBody, empty, 26, Grey, new Vector2(0, 30), new Vector2(1380, 90));
+                eLbl.horizontalOverflow = HorizontalWrapMode.Wrap;
+                return searchBox;
+            }
+
+            float topY = tab == 2 ? 335 : 380;
+            const float rowH = 86;
+            int idx = 0;
+            foreach (var p in list.Take(8))
+            {
+                float ry = topY - idx * rowH;
+                var row = XpRawBox(listBody, idx % 2 == 1 ? XpRowAlt : Color.white, new Vector2(0, ry), new Vector2(1552, rowH - 2));
+                var sep = XpRawBox(row, new Color(0.88f, 0.9f, 0.94f), new Vector2(0, -(rowH - 2) / 2f + 1), new Vector2(1552, 2));
+                sep.GetComponent<Image>().raycastTarget = false;
+                XpRawBox(row, p.isFriend ? new Color(0.2f, 0.72f, 0.25f) : XpHover, new Vector2(-726, 0), new Vector2(22, 22), circle);
+                XpRawLabel(row, p.name, 26, Color.black, new Vector2(-695, 0), new Vector2(560, 50), TextAnchor.MiddleLeft, true);
+                if (p.isFriend && tab == 2)
+                {
+                    var tag = XpRawBox(row, XpCardBody, new Vector2(-80, 0), new Vector2(118, 36), sharp);
+                    XpBorder(tag.GetComponent<Image>(), XpField);
+                    XpRawLabel(tag, "amico", 19, XpBlueText, Vector2.zero, new Vector2(110, 34), bold: true);
+                }
+                var id = p.id;
+                var who = p.name;
+                XpBtn(row, "Profilo", new Vector2(190, 0), new Vector2(165, 52), () =>
+                {
+                    string q = searchBox ? searchBox.text : "";
+                    OpenProfile(id, () => { if (tab == 1) ShowFriends(); else ShowOnlinePlayers(q); });
+                }, XpBtnStyle.Normal, 21);
+                XpBtn(row, "Invita", new Vector2(375, 0), new Vector2(165, 52), () => InviteToGame(id, who), XpBtnStyle.Primary, 21);
+                if (!p.isFriend)
+                    XpBtn(row, "+ Amico", new Vector2(560, 0), new Vector2(165, 52), () => AddOnlineFriend(id), XpBtnStyle.Blue, 21);
+                idx++;
+            }
+            return searchBox;
+        }
+
         var full = Rect(root, Vector2.zero, Vector2.zero);
         var top = Corner(full, new Vector2(0, 1));
         Label(top, title, 76, White, new Vector2(90, -100), new Vector2(1200, 90), TextAnchor.MiddleLeft, true, true, TitleFont);
@@ -328,14 +391,14 @@ public partial class GameUI
         catch (Exception ex) { Toast("Non riesco: " + Short(ex)); }
     }
 
-    // invite = make a minigolf game and, once its lobby has a code, send the invite (ShowLobby)
+    // invite = make an 8-ball game and, once its lobby has a code, send the invite (ShowLobby)
     readonly List<(string id, string name)> pendingInvites = new();
 
     void InviteToGame(string id, string name)
     {
         if (!pendingInvites.Any(p => p.id == id)) pendingInvites.Add((id, name));
         Toast("Creo la partita per " + name + "…");
-        onHost?.Invoke();
+        onHost?.Invoke(MultiplayerGame.Game.Eight);
     }
 
     async void SendInvites(string code)

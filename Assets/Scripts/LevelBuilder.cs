@@ -458,9 +458,6 @@ public static partial class LevelBuilder
         return text + (all.Skip(last + 1).Any(l => l.Trim() == Separator) ? "" : Separator + "\n") + lines;
     }
 
-    // the highest floor with a cell on k: what a player pointing at the table from above means
-    static FloorPlan TopAt(SortedDictionary<int, FloorPlan> plans, Vector2Int k) => plans.Values.LastOrDefault(p => p.cells.ContainsKey(k));
-
     public static Dictionary<Vector2Int, int> ParseFloors(string text)
     {
         var floors = new Dictionary<Vector2Int, int>();
@@ -633,173 +630,6 @@ public static partial class LevelBuilder
         angles.Remove(cell);
         return true;
     }
-
-    static readonly Vector2Int[] Sides = { Vector2Int.up, Vector2Int.right, Vector2Int.down, Vector2Int.left };
-
-    // a line with just this word in a piece's "---" section: the piece goes on top of the table (AttachPiece)
-    public const string OverlayTag = "sovrapponi";
-
-    public static bool IsOverlay(string piece) => SectionLines(piece).Any(f => f.Length == 1 && f[0] == OverlayTag);
-
-    // the piece's floors with its middle on `at`, turned `rot` clockwise degrees (multiples of 90), keyed by world cell
-    static SortedDictionary<int, FloorPlan> PiecePlans(string piece, Vector2Int at, int rot)
-    {
-        var src = ReadFloors(piece);
-        var placed = new SortedDictionary<int, FloorPlan>();
-        var keys = src.Values.SelectMany(p => p.cells.Keys).ToList();
-        if (keys.Count == 0) return placed;
-        var pivot = new Vector2Int((keys.Min(k => k.x) + keys.Max(k => k.x)) / 2, (keys.Min(k => k.y) + keys.Max(k => k.y)) / 2);
-        int turns = ((rot / 90) % 4 + 4) % 4;
-        Vector2Int W(Vector2Int k)
-        {
-            var d = k - pivot;
-            for (int i = 0; i < turns; i++) d = new Vector2Int(d.y, -d.x); // clockwise: far side (+z) -> right (+x)
-            return at + d;
-        }
-        foreach (var kv in src)
-        {
-            var p = placed[kv.Key] = new FloorPlan();
-            foreach (var c in kv.Value.cells) p.cells[W(c.Key)] = c.Value;
-            foreach (var a in kv.Value.angles) p.angles[W(a.Key)] = IsOriented(kv.Value.cells.GetValueOrDefault(a.Key)) ? Turned(a.Value, turns * 90) : a.Value;
-            foreach (var u in kv.Value.under) p.under[W(u.Key)] = u.Value;
-            foreach (var k in kv.Value.solid) p.solid.Add(W(k));
-            foreach (var ab in kv.Value.above) p.above[W(ab.Key)] = ab.Value.Select(e => (e.c, IsOriented(e.c) ? Turned(e.angle, turns * 90) : e.angle)).ToList();
-        }
-        return placed;
-    }
-
-    /// <summary>The world cells a piece covers (every floor of it) with its middle on `at`, turned `rot` degrees.</summary>
-    public static Dictionary<Vector2Int, char> PieceCells(string piece, Vector2Int at, int rot)
-    {
-        var cells = new Dictionary<Vector2Int, char>();
-        foreach (var p in PiecePlans(piece, at, rot).Values)
-            foreach (var c in p.cells) cells[c.Key] = c.Value;
-        return cells;
-    }
-
-    // a ball or the rack starts on this cell (nothing may be built there)
-    static bool UnderObject(Dictionary<Vector2Int, char> objects, Vector2Int cell)
-    {
-        foreach (var o in objects)
-        {
-            float dx = o.Key.x / (float)Sub - cell.x, dz = o.Key.y / (float)Sub - cell.y;
-            bool under = o.Value == 'R' ? dx > -2.5f && dx < 0.75f && Mathf.Abs(dz) < 1.3f // rack rows grow toward +x from the apex
-                                        : Mathf.Abs(dx) < 0.75f && Mathf.Abs(dz) < 0.75f;
-            if (under) return true;
-        }
-        return false;
-    }
-
-    // Multiplayer build phase: the level text with a premade field piece (same text format, closed by rails) attached.
-    // `at` = world cell (as built: text coords from the bottom-left) of the piece's middle, `rot` = clockwise degrees
-    // (multiples of 90). The piece may only cover empty cells or lay its rails over the table's rails; where such an
-    // overlapping rail has felt of the table on one side and felt of the piece on the other, it opens up into felt.
-    // Null = not allowed: it covers the table, or it doesn't connect anywhere.
-    // Overlay pieces (OverlayTag line in the file, e.g. a strip of spikes) go on top of the table instead: see below.
-    public static string AttachPiece(string text, string piece, Vector2Int at, int rot)
-    {
-        var plans = ReadFloors(text);
-        var placed = PiecePlans(piece, at, rot);
-        if (placed.Count == 0) return null;
-        void Put(FloorPlan to, FloorPlan from, Vector2Int k)
-        {
-            to.cells[k] = from.cells[k];
-            if (from.angles.TryGetValue(k, out int a)) to.angles[k] = a; else to.angles.Remove(k);
-            if (from.under.TryGetValue(k, out char u)) to.under[k] = u; else to.under.Remove(k);
-            if (from.above.TryGetValue(k, out var pile)) to.above[k] = pile; else to.above.Remove(k);
-            if (from.solid.Contains(k)) to.solid.Add(k); else to.solid.Remove(k);
-        }
-
-        if (IsOverlay(piece))
-        {
-            // every cell lands on the table, on the highest floor there (rails anywhere but a pocket, the rest on felt /
-            // modules), never on a starting ball; it replaces what's there
-            foreach (var p in placed.Values)
-                foreach (var kv in p.cells)
-                    if (TopAt(plans, kv.Key) is not { } top || top.cells[kv.Key] == 'O' || (kv.Value != '#' && !IsFloor(top.cells[kv.Key])) || UnderObject(top.objects, kv.Key)) return null;
-            foreach (var p in placed.Values)
-                foreach (var k in p.cells.Keys) Put(TopAt(plans, k), p, k);
-            return WriteFloors(plans, out _);
-        }
-
-        bool door = false;
-        foreach (var pk in placed)
-        {
-            if (!plans.TryGetValue(pk.Key, out var floor)) plans[pk.Key] = floor = new FloorPlan();
-            var table = new Dictionary<Vector2Int, char>(floor.cells);
-            var overlap = new List<Vector2Int>();
-            foreach (var kv in pk.Value.cells)
-            {
-                var w = kv.Key;
-                if (table.TryGetValue(w, out var t))
-                {
-                    if (t != '#' || kv.Value != '#') return null;
-                    overlap.Add(w);
-                    continue;
-                }
-                // columns: nothing goes under or over another floor's cell
-                if (plans.Any(o => o.Key != pk.Key && o.Value.cells.ContainsKey(w) && (pk.Value.solid.Contains(w) || o.Value.solid.Contains(w)))) return null;
-                Put(floor, pk.Value, w);
-            }
-            foreach (var w in overlap)
-                foreach (var s in Sides)
-                    if (table.TryGetValue(w + s, out var t) && IsFloor(t) && pk.Value.cells.TryGetValue(w - s, out var c) && IsFloor(c))
-                    {
-                        floor.cells[w] = '.';
-                        door = true;
-                    }
-        }
-        return door ? WriteFloors(plans, out _) : null;
-    }
-
-    // Multiplayer: the level with its only pocket on `cell` of the highest floor there (any old one goes back to rail on
-    // the table's edge, felt inside). Allowed on felt (a hole) or on a rail next to felt. Null = not allowed there, or a ball / the rack starts there.
-    public static string MovePocket(string text, Vector2Int cell)
-    {
-        var plans = ReadFloors(text);
-        if (TopAt(plans, cell) is not { } p) return null;
-        var cells = p.cells;
-        bool Felt(Vector2Int k) => cells.TryGetValue(k, out var c) && IsFloor(c);
-        char here = cells[cell];
-        if (!(here == '.' || here == 'O' || (here == '#' && Around.Any(d => Felt(cell + d))))) return null;
-        if (UnderObject(p.objects, cell)) return null;
-        foreach (var o in plans.Values) ClearPockets(o.cells);
-        cells[cell] = 'O';
-        return WriteFloors(plans, out _);
-    }
-
-    static readonly Vector2Int[] Around = Enumerable.Range(0, 9).Select(i => new Vector2Int(i % 3 - 1, i / 3 - 1)).Where(d => d != Vector2Int.zero).ToArray();
-
-    // pockets go back to rail on the table's edge, felt inside
-    static void ClearPockets(Dictionary<Vector2Int, char> cells)
-    {
-        foreach (var k in cells.Where(kv => kv.Value == 'O').Select(kv => kv.Key).ToList())
-            cells[k] = Around.Any(d => !cells.ContainsKey(k + d)) ? '#' : '.';
-    }
-
-    // multiplayer build phase: no pocket while pieces go on (they may cover where it was; the round's winner places it again)
-    public static string RemovePocket(string text)
-    {
-        var plans = ReadFloors(text);
-        foreach (var p in plans.Values) ClearPockets(p.cells);
-        return WriteFloors(plans, out _);
-    }
-
-    // Multiplayer start: only one pocket, the one farthest from the cue's start; none: one on the farthest rail that takes it
-    public static string OnePocket(string text)
-    {
-        var plans = ReadFloors(text).Values;
-        var pockets = plans.SelectMany(p => p.cells).Where(kv => kv.Value == 'O').Select(kv => kv.Key).ToList();
-        if (pockets.Count == 1) return text;
-        // none (the build phase removed it and nobody placed it again): the farthest rail that can take one
-        var cue = plans.SelectMany(p => p.objects).Where(o => o.Value == '0').Select(o => (Vector2)o.Key / Sub).DefaultIfEmpty(Vector2.zero).First();
-        if (pockets.Count == 0) pockets = plans.SelectMany(p => p.cells).Where(kv => kv.Value == '#').Select(kv => kv.Key).ToList();
-        return pockets.OrderByDescending(p => (p - cue).sqrMagnitude).Select(p => MovePocket(text, p)).FirstOrDefault(t => t != null) ?? text;
-    }
-
-    // online every player chases an 8: the level's own ball (Worlds.BallOf) becomes the 8
-    public static string GoalToEight(string text, int ball) =>
-        text == null ? null : System.Text.RegularExpressions.Regex.Replace(text, $@"(?m)^{BallChars[ball]}(?= -?\d+ -?\d+\s*$)", "8");
 
     // objects stand on a tile instead of being one; still accepted inside the grid (centered on that tile, felt under it)
     public static bool IsObject(char c) => c == 'R' || BallChars.IndexOf(c) >= 0;
@@ -1066,6 +896,11 @@ public static partial class LevelBuilder
         ["Worm"] = WormColor, ["WormBelly"] = new(0.88f, 0.76f, 0.56f), ["WormRidge"] = new(0.46f, 0.33f, 0.2f), ["WormMouth"] = new(0.6f, 0.12f, 0.16f),
         ["WormTooth"] = new(0.98f, 0.96f, 0.88f), ["WormSand"] = WormSandColor, ["WormSandDot"] = new(0.5f, 0.36f, 0.17f),
         ["PenguinScarf"] = new(0.9f, 0.16f, 0.22f), ["PenguinZone"] = SnowColor, ["PenguinPrint"] = new(0.58f, 0.72f, 0.9f),
+        ["SlotBody"] = new(0.72f, 0.08f, 0.12f), ["SlotDark"] = new(0.05f, 0.05f, 0.07f), ["SlotSign"] = new(1f, 0.78f, 0.22f), ["SlotLight"] = new(1f, 0.95f, 0.7f),
+        ["SlotKnob"] = new(0.9f, 0.1f, 0.12f), ["RarityCommon"] = Gacha.RarityColors[0], ["RarityUncommon"] = Gacha.RarityColors[1], ["RarityRare"] = Gacha.RarityColors[2],
+        ["RarityLegendary"] = Gacha.RarityColors[3], // menu room slot machine (old, GameUI.Slot before v14)
+        ["GachaBody"] = new(0.85f, 0.12f, 0.14f), ["GachaTrim"] = new(0.95f, 0.72f, 0.22f), ["GachaDark"] = new(0.08f, 0.06f, 0.07f), ["GachaChute"] = new(0.1f, 0.1f, 0.12f),
+        ["GachaGlass"] = new(0.75f, 0.9f, 1f), ["GachaButton1"] = new(1f, 0.8f, 0.15f), ["GachaButton10"] = new(0.45f, 0.3f, 0.95f), // gacha machine (GameUI.Slot; the glass becomes GameUI.GachaGlass)
         ["LampShade"] = LampShadeColor, ["LampGlow"] = LampGlowColor, ["Brass"] = BrassColor, ["Tray"] = TrayColor, ["Leather"] = LeatherColor, ["PcCase"] = PcCaseColor, ["PcKeys"] = PcKeysColor, ["Screen"] = ScreenColor, ["DeskTop"] = DeskTopColor, ["LeatherSeat"] = LeatherSeatColor, ["TrayBowl"] = TrayBowlColor,
     };
 

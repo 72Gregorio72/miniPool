@@ -5,10 +5,10 @@ using System.Linq;
 using UnityEngine;
 
 // Quick match, reconnection and the clients' sounds.
-// Quick match (minigolf only): an open public match of strangers (Net.FindQuick), or a new one listed for the others (Net.Publish);
+// Quick match: an open public match of strangers of the chosen game (Net.FindQuick), or a new one listed for the others (Net.Publish);
 // it leaves the list when it starts. Matches made with "Crea ..." are never listed: only their code gets you in.
 // Reconnection: a client that loses the host tries to get back in for RejoinWindow seconds (new Relay allocation, same join code) and
-// says who it is with the token of its Hello; the host keeps its seat (cue, 8, points) that long, then it is out as before.
+// says who it is with the token of its Hello; the host keeps its seat that long, then it is out (and loses the match).
 // The host never migrates: if it goes, the clients' attempts fail and the match ends with a message.
 // Sounds: the host records the sounds of its simulation (Sfx.tap) and sends the loudest of each kind in the state, the clients play them.
 public partial class MultiplayerGame
@@ -17,15 +17,15 @@ public partial class MultiplayerGame
 
     string token;        // client: who I am for the host, same for every reconnection to this match
     float rejoinUntil = -1; // client: trying to get back in until this time (unscaled), -1 = connected
-    byte[] phase;        // host: the last RoundEnd / Build / PoolEnd sent (null = a round is being played), resent to who rejoins
+    byte[] phase;        // host: the PoolEnd sent (null = the match is being played), resent to who rejoins
 
     // ---------- quick match ----------
 
-    public async void Quick(string levelSource)
+    public async void Quick(Game game)
     {
         ui.ShowMultiplayer("Cerco una partita…");
         string code;
-        try { code = await Net.FindQuick(); }
+        try { code = await Net.FindQuick(game.ToString()); }
         catch (Exception e) { Debug.LogWarning(e); ui.ShowMultiplayer("Ricerca non riuscita: " + e.Message); return; }
         if (code != null)
         {
@@ -33,7 +33,7 @@ public partial class MultiplayerGame
             try { await net.Join(code); return; }
             catch (Exception e) { Debug.LogWarning(e); Close(); } // shortcut: a stale listing (host gone) -> make a new match, try the next one if it happens often
         }
-        Host(levelSource, quick: true);
+        Host(game, quick: true);
     }
 
     // ---------- reconnection: pure rules (RejoinTests) ----------
@@ -54,7 +54,7 @@ public partial class MultiplayerGame
         var p = players[seat];
         p.away = -1;
         net.Send(seat, LobbyMsg(seat));
-        if (level != null && round > 0) net.Send(seat, RoundMsg());
+        if (level != null) net.Send(seat, RoundMsg());
         if (phase != null) net.Send(seat, phase);
         ToastAll($"{Tag(seat)} è rientrato");
     }
@@ -73,20 +73,19 @@ public partial class MultiplayerGame
         net.Send(-1, msg);
     }
 
-    // the table as it is now: everyone at a round start, a rejoining player any time
+    // the table as it is now: everyone at the start, a rejoining player any time
     byte[] RoundMsg()
     {
         var balls = level.balls;
         return Net.Msg(Round, w =>
         {
-            w.Write(round);
             w.Write(levelText);
             WritePlayers(w);
             w.Write(balls.Count);
             foreach (var b in balls)
             {
                 var q = b.transform.position;
-                w.Write((byte)b.number); w.Write((sbyte)b.owner); w.Write(q.x); w.Write(q.y); w.Write(q.z);
+                w.Write((byte)b.number); w.Write(q.x); w.Write(q.y); w.Write(q.z);
             }
         });
     }
@@ -113,7 +112,7 @@ public partial class MultiplayerGame
         while (net != null && rejoinUntil > 0)
         {
             var n = net;
-            try { await n.Rejoin(); return; } // then the Connect event sends Hello, the host answers with the lobby and the round
+            try { await n.Rejoin(); return; } // then the Connect event sends Hello, the host answers with the lobby and the table
             catch (Exception e) { Debug.LogWarning("[Net] riconnessione: " + e.Message); }
             await System.Threading.Tasks.Task.Delay(2000);
             if (net != n) return; // left meanwhile

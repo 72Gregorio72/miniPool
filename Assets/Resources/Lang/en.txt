@@ -180,12 +180,19 @@ Nera in buca con fallo ({0}) => Black ball potted with a foul ({0})
 Nera in buca troppo presto => Black ball potted too early
 Dovevi colpire prima la {0} => You had to hit the {0} first
 9 in buca: vittoria => 9 potted: win
+Dovevi colpire prima una colorata => You had to hit a colour first
+Imbucata una palla non in gioco => Potted a ball that is not on
+rossa => red
+gialla => yellow
+verde => green
+marrone => brown
+nera => black
 
 # ---------- multiplayer ----------
 Multiplayer => Multiplayer
-Crea minigolf => Host minigolf
 Crea biliardo (2 giocatori) => Host 8-ball (2 players)
 Crea palla 9 (2 giocatori) => Host 9-ball (2 players)
+Crea snooker (2 giocatori) => Host snooker (2 players)
 oppure entra con un codice => or join with a code
 CODICE => CODE
 Entra => Join
@@ -196,10 +203,6 @@ Codice copiato => Code copied
 Condividilo con gli amici: entrano da Multiplayer > Entra => Share it with your friends: they join from Multiplayer > Join
 In attesa che l'host inizi la partita… => Waiting for the host to start the match…
 Inizia => Start
-Scegli un pezzo di campo da attaccare al tavolo => Choose a piece of course to attach to the table
-Salta => Skip
-ultimo => last
-non finito => not finished
 Creo la partita… => Creating the match…
 Impossibile creare la partita: {0} => Can't create the match: {0}
 Scrivi il codice della partita => Type the match code
@@ -208,13 +211,27 @@ Codice non valido o partita non trovata => Invalid code or match not found
 La partita è stata chiusa dall'host => The host closed the match
 {0} è uscito => {0} left
 palla 9 (2 giocatori) => 9-ball (2 players)
+snooker (2 giocatori) => snooker (2 players)
 biliardo (8 palle, 2 giocatori) => 8-ball (2 players)
-minigolf => minigolf
 Linee di mira: {0} => Aim lines: {0}
 facile (bianca e palla colpita) => easy (cue ball and the ball it hits)
 normale (solo bianca) => normal (cue ball only)
 difficile (nessuna) => hard (none)
 Partita rapida => Quick match
+Scegli una modalità => Choose a mode
+Crea privata => Host private match
+Partita rapida: biliardo => Quick match: 8-ball
+Partita rapida: palla 9 => Quick match: 9-ball
+Partita rapida: snooker => Quick match: snooker
+Contro il computer (offline) => Against the computer (offline)
+Biliardo => 8-ball
+Palla 9 => 9-ball
+Snooker => Snooker
+Computer: {0} => Computer: {0}
+Facile => Easy
+Normale => Normal
+Difficile => Hard
+Computer => Computer
 Cerco una partita… => Looking for a match…
 Ricerca non riuscita: {0} => Search failed: {0}
 Connessione persa => Connection lost
@@ -223,32 +240,13 @@ Connessione persa: l'host non risponde, partita finita => Connection lost: the h
 {0} ha perso la connessione: lo aspetto 30 s => {0} lost connection: waiting 30 s
 {0} è rientrato => {0} is back
 Messaggio non valido dall'host (versione del gioco diversa?) => Invalid message from the host (different game version?)
-Round {0} => Round {0}
-a {0} => to {0}
 Sinistro + mouse = mira => Left + mouse = aim
 Destro tenuto + mouse indietro = tiro => Right held + mouse back = shot
-imbuca la TUA nera => pot YOUR black ball
 Esc = menu => Esc = menu
-{0}: si riparte dall'inizio => {0}: back to the start
-{0} ha finito in {1} s => {0} finished in {1} s
 {0} vince! => {0} wins!
-Fine round {0} => End of round {0}
-Primo a {0} punti => First to {0} points
-Tra poco si scelgono i pezzi di campo e il vincitore sposta la buca… => Soon everyone picks a piece of course and the winner moves the pocket…
-{0}: attaccalo al tavolo => {0}: attach it to the table
-Clic = attacca (le sponde vicine si aprono) => Click = attach (the rails next to it open)
-R / Q = ruota => R / Q = rotate
-Sei arrivato primo: sposta la buca => You came first: move the pocket
-Clic su una sponda o sul panno = buca => Click a rail or the felt = pocket
-[LS] sposta => [LS] move
-[A] = attacca (le sponde vicine si aprono) => [A] = attach (the rails next to it open)
-[LB] / [RB] = ruota => [LB] / [RB] = rotate
-[Y] = salta => [Y] = skip
 Start = menu => Start = menu
-[A] su una sponda o sul panno = buca => [A] on a rail or the felt = pocket
 [LS] sposta la bianca sul panno, [A] = posala => [LS] move the cue ball on the felt, [A] = place it
-Il primo arrivato sta spostando la buca… => The winner is moving the pocket…
-Aspetto che gli altri attacchino i loro pezzi… => Waiting for the others to attach their pieces…
+[LS] sposta la bianca nella D, [A] = posala => [LS] move the cue ball inside the D, [A] = place it
 Esci dalla partita => Leave the match
 Giocatore {0} (tu) => Player {0} (you)
 Giocatore {0} => Player {0}
@@ -259,11 +257,17 @@ Palla in mano: tocca a te => Ball in hand: your turn
 Tocca a te => Your turn
 Tocca a {0} => {0}'s turn
 Punta il mouse sul panno e clic sinistro = posa la bianca => Point at the felt and left click = place the cue ball
+Punta il mouse nella D e clic sinistro = posa la bianca => Point inside the D and left click = place the cue ball
 T = vista dall'alto => T = top view
 colpisci prima la palla più bassa, la 9 vince => hit the lowest ball first, the 9 wins
 imbuca il tuo gruppo, poi la nera => pot your group, then the black ball
 prima la {0} => first the {0}
 imbucate => potted
+rossa, poi una colorata; finite le rosse, i colori in ordine => a red, then a colour; after the reds, the colours in order
+Palla in gioco: {0} => Ball on: {0}
+una colorata => a colour
+restano {0} => {0} left
+{0}: {1} punti a {2} => {0}: {1} points to {2}
 Impossibile aprire la partita => Can't open the match
 
 # ---------- create levels (list, community) ----------
@@ -580,6 +584,61 @@ Stati Uniti => United States
 Islanda => Iceland
 Coppa dei Ghiacci => Ice Cup
 Giappone => Japan
+# slot machine (GameUI.Slot, Gacha) and its skins (Resources/Skins/balls.txt)
+SLOT MACHINE => SLOT MACHINE
+Slot machine => Slot machine
+GACHA => GACHA
+Gacha => Gacha
+Gira ×1: {0} monete => Spin ×1: {0} coins
+Gira ×10: {0} monete => Spin ×10: {0} coins
+{0} nuove, {1} doppioni, +{2} monete => {0} new, {1} duplicates, +{2} coins
+Probabilità => Odds
+Comune => Common
+Non comune => Uncommon
+Rara => Rare
+Leggendaria => Legendary
+Nuova! => New!
+Gira: {0} monete => Spin: {0} coins
+Servono {0} monete per girare => You need {0} coins to spin
+Doppione: {0} monete indietro => Duplicate: {0} coins back
+Doppione: +{0} monete => Duplicate: +{0} coins
+Nessuna skin nella slot machine => No skins in the slot machine
+Gesso => Chalk
+Ardesia => Slate
+Cielo => Sky
+Pistacchio => Pistachio
+Lavanda => Lavender
+Cacao => Cocoa
+Limone => Lemon
+Albicocca => Apricot
+Salvia => Sage
+Grafite => Graphite
+Fragola => Strawberry
+Nebbia => Fog
+Rame => Copper
+Mirtillo => Blueberry
+Avorio => Ivory
+Oliva => Olive
+Cobalto => Cobalt
+Rosa => Rose
+Tabacco => Tobacco
+Scacchiera => Chessboard
+Arlecchino => Harlequin
+Zebra => Zebra
+Tigre => Tiger
+Fulmine => Lightning
+Anguria => Watermelon
+Caramella => Candy
+Marinaio => Sailor
+Pavone => Peacock
+Ciclamino => Cyclamen
+Galassia => Galaxy
+Aurora => Aurora
+Barriera => Reef
+Cometa => Comet
+Ossidiana => Obsidian
+Supernova => Supernova
+Drago => Dragon
 
 # ---------- generic (last: they split a line in parts) ----------
 {0}: {1} => {0}: {1}
@@ -700,3 +759,34 @@ Professionista => Pro
 Campione => Champion
 Gran Campione => Grand Champion
 Pool Master => Pool Master
+
+# ---------- PC (Windows XP) ----------
+Biliardo Online => Online Pool
+Spegni computer => Turn Off Computer
+Desktop => Desktop
+Esci dal PC => Leave PC
+Pronto · Scegli una modalità => Ready · Choose a mode
+Entra con codice => Join with code
+Codice partita: => Match code:
+Trova subito un avversario online => Find an online opponent right away
+Crea partita privata (2 giocatori) => Create a private match (2 players)
+Impostazioni tavolo => Table settings
+Giocatori => Players
+Pronto per iniziare => Ready to start
+In attesa dell'altro giocatore… => Waiting for the other player…
+Giocatore => Player
+Azioni => Actions
+Il mio stato => My status
+Online => Online
+Invita un amico a giocare o guarda il suo profilo. => Invite a friend to play or view their profile.
+Cerca giocatori connessi adesso, aggiungili agli amici o invitali. => Find players currently online, add them as friends or invite them.
+amico => friend
+{0} giocatori => {0} players
+I miei livelli => My levels
+Ordina per => Sort by
+Sfida del giorno => Daily challenge
+Un livello al giorno: vincilo per ottenere monete extra! => One level a day: win it to earn extra coins!
+★ Gioca => ★ Play
+{0} livelli => {0} levels
+Avanti => Next
+Salta => Skip

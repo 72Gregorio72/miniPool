@@ -4,13 +4,12 @@ using UnityEngine;
 using UnityEngine.EventSystems;
 using UnityEngine.InputSystem;
 
-// Online 8-ball ("Biliardo"): 2 players take turns on a regulation table (Resources/PoolTable.txt) with one shared cue ball.
-// Rules.EightBall judges every shot; a foul gives the other player the cue ball in hand (placed with the mouse anywhere on the felt).
-// Same lobby, network and physics as the minigolf match: the host simulates, the client only sends its shot / cue placement.
+// Online 8-ball ("Biliardo"), 9-ball and snooker (MultiplayerGame.Snooker): 2 players take turns on a regulation table (Resources/PoolTable.txt) with one shared cue ball.
+// Rules.EightBall / Rules.NineBall judge every shot; a foul gives the other player the cue ball in hand (placed with the mouse anywhere on the felt).
+// The host simulates, the client only sends its shot / cue placement.
 public partial class MultiplayerGame
 {
-    bool pool;                   // this match is 8-ball (or 9-ball, see nine)
-    bool nine;                   // 9-ball: balls 1-9 in a diamond, hit the lowest first, the 9 wins (Rules.NineBall)
+    Game mode;                   // Nine: balls 1-9 in a diamond, hit the lowest first, the 9 wins (Rules.NineBall)
     int shotLowest;              // 9-ball: lowest ball on the table when the shot started
     Ball nineBall;
     Vector3 nineSpot;            // where the 9 is respotted
@@ -26,18 +25,22 @@ public partial class MultiplayerGame
     GameObject handGhost;
     bool handView; // camera switched to the top view for the ball in hand
 
+    // host, from the lobby's "Inizia"
     void StartPool()
     {
+        net.Unpublish(); // off the quick match list
+        phase = null;
         started = true;
-        round = 1;
         BuildLevel();
-        if (nine) NineRack();
+        if (mode == Game.Nine) NineRack();
+        if (mode == Game.Snooker) SnookerRack();
         PoolBalls();
         poolCueStart = poolCue.transform.position;
         poolCue.onCueHit = hit => { if (shotRunning && shotFirstHit < 0) shotFirstHit = hit ? hit.number : BallArt.Grey; };
         foreach (var p in players.Values) p.group = 0;
         turn = players.Keys.ElementAt(Random.Range(0, players.Count)); // who breaks
-        ballInHand = shotRunning = false;
+        ballInHand = mode == Game.Snooker; // snooker breaks from the D
+        shotRunning = false;
         isBreak = true;
         net.Send(-1, RoundMsg());
         BeginRound();
@@ -80,6 +83,7 @@ public partial class MultiplayerGame
         if (!PoolReady(id)) return;
         var group = players[id].group;
         shotLowest = level.balls.Where(b => b.number != 0 && b.gameObject.activeSelf).Select(b => b.number).DefaultIfEmpty(9).Min();
+        shotReds = level.balls.Count(b => b.number == 1 && b.gameObject.activeSelf);
         shotCleared = group != 0 && !level.balls.Any(b => b.gameObject.activeSelf && Rules.GroupOf(b.number) == group);
         PoolPhysics.Shoot(poolCue, dir, speed, tip.x, tip.y, elevation);
         shotRunning = true;
@@ -89,7 +93,7 @@ public partial class MultiplayerGame
         shotLost.Clear();
     }
 
-    void PoolHostStep()
+    void HostStep()
     {
         HostSimulate();
         foreach (var b in level.balls)
@@ -108,9 +112,10 @@ public partial class MultiplayerGame
 
     void EvaluatePool()
     {
+        if (mode == Game.Snooker) { EvaluateSnooker(); return; }
         var shooter = players[turn];
         var other = Opponent(turn);
-        var s = nine ? Rules.NineBall(shotLowest, shotFirstHit, shotPotted, shotLost)
+        var s = mode == Game.Nine ? Rules.NineBall(shotLowest, shotFirstHit, shotPotted, shotLost)
             : Rules.EightBall(shooter.group, shotCleared, isBreak, shotFirstHit, shotPotted, shotLost);
         shotRunning = isBreak = false;
         if (s.respot) Respawn(nineBall, FreeSpot(nineSpot, nineBall));
@@ -150,11 +155,14 @@ public partial class MultiplayerGame
     {
         if (id != turn || !ballInHand || shotRunning || !level.Supports(q)) return;
         q.y = level.GroundAt(q).Value + Ball.Radius;
-        if (!CueSpotOk(q)) return;
+        if (!HandOk(q)) return;
         Respawn(poolCue, q);
         ballInHand = false;
         ShowHud();
     }
+
+    // a click (mouse), or a finger lifted (it previews while it moves, then places where it is let go)
+    static bool Tapped(Pointer p) => GameUI.TouchMode && p is Touchscreen ? p.press.wasReleasedThisFrame : p.press.wasPressedThisFrame;
 
     // ball in hand on my turn: a see-through cue ball follows the mouse on the felt, left click puts it there
     void HandInput()
@@ -168,7 +176,7 @@ public partial class MultiplayerGame
         if (show)
         {
             var ray = Camera.main.ScreenPointToRay(at.Value);
-            show = new Plane(Vector3.up, new Vector3(0, Ball.Radius, 0)).Raycast(ray, out float d) && CueSpotOk(q = ray.GetPoint(d));
+            show = new Plane(Vector3.up, new Vector3(0, Ball.Radius, 0)).Raycast(ray, out float d) && HandOk(q = ray.GetPoint(d));
         }
         if (show && !handGhost)
         {
@@ -191,22 +199,25 @@ public partial class MultiplayerGame
         }
     }
 
-    void PoolHud()
+    void ShowHud()
     {
+        if (menuOpen) return;
         int Down(int group) => group == 0 ? 0 : 7 - level.balls.Count(b => b.gameObject.activeSelf && Rules.GroupOf(b.number) == group);
         string title = turn == me ? (ballInHand ? "Palla in mano: tocca a te" : "Tocca a te") : $"Tocca a {Tag(turn)}";
+        string where = mode == Game.Snooker ? "nella D" : "sul panno";
         string help = turn == me && ballInHand
-            ? GamepadInput.Active ? "[LS] sposta la bianca sul panno, [A] = posala   ·   Start = menu" : "Punta il mouse sul panno e clic sinistro = posa la bianca   ·   T = vista dall'alto   ·   Esc = menu"
-            : $"Sinistro + mouse = mira   ·   Destro tenuto + mouse indietro = tiro   ·   {(nine ? "colpisci prima la palla più bassa, la 9 vince" : "imbuca il tuo gruppo, poi la nera")}   ·   Esc = menu";
-        if (nine)
+            ? GamepadInput.Active ? $"[LS] sposta la bianca {where}, [A] = posala   ·   Start = menu" : $"Punta il mouse {where} e clic sinistro = posa la bianca   ·   T = vista dall'alto   ·   Esc = menu"
+            : $"Sinistro + mouse = mira   ·   Destro tenuto + mouse indietro = tiro   ·   {(mode == Game.Nine ? "colpisci prima la palla più bassa, la 9 vince" : mode == Game.Snooker ? "rossa, poi una colorata; finite le rosse, i colori in ordine" : "imbuca il tuo gruppo, poi la nera")}   ·   Esc = menu";
+        if (mode == Game.Snooker) { ShowSnookerHud(title, help); return; }
+        if (mode == Game.Nine)
         {
             int lowest = level.balls.Where(b => b.number != 0 && b.gameObject.activeSelf).Select(b => b.number).DefaultIfEmpty(9).Min();
             ui.ShowMatchHud(title, players.Values.Where(p => !p.gone)
-                .Select(p => (PlayerColor(p.id), Name(p.id) + (p.id == turn ? "  ◀" : ""), 0, false)).ToList(), $"prima la {lowest}", help);
+                .Select(p => (PlayerColor(p.id), Name(p.id) + (p.id == turn ? "  ◀" : ""), 0)).ToList(), $"prima la {lowest}", help);
             return;
         }
         ui.ShowMatchHud(title, players.Values.Where(p => !p.gone)
-            .Select(p => (PlayerColor(p.id), $"{Name(p.id)} · {Rules.GroupName(p.group)}" + (p.id == turn ? "  ◀" : ""), Down(p.group), false)).ToList(), "imbucate", help);
+            .Select(p => (PlayerColor(p.id), $"{Name(p.id)} · {Rules.GroupName(p.group)}" + (p.id == turn ? "  ◀" : ""), Down(p.group))).ToList(), "imbucate", help);
     }
 
     void EndPool(int winner, string why)
@@ -219,14 +230,13 @@ public partial class MultiplayerGame
     {
         playing = false;
         CloseMenu(false);
-        over = true;
         if (handGhost) handGhost.SetActive(false);
         if (cueCtl) cueCtl.enabled = false;
         if (orbit) orbit.enabled = false;
         Cursor.lockState = CursorLockMode.None;
         var rows = players.Values.OrderByDescending(p => p.id == winner)
-            .Select(p => (PlayerColor(p.id), nine ? Name(p.id) : $"{Name(p.id)} · {Rules.GroupName(p.group)}", 0,
-                p.group == 0 ? 0 : 7 - level.balls.Count(b => b.gameObject.activeSelf && Rules.GroupOf(b.number) == p.group), float.NaN)).ToList();
+            .Select(p => (PlayerColor(p.id), mode != Game.Eight ? Name(p.id) : $"{Name(p.id)} · {Rules.GroupName(p.group)}",
+                mode == Game.Snooker ? p.score : p.group == 0 ? 0 : 7 - level.balls.Count(b => b.gameObject.activeSelf && Rules.GroupOf(b.number) == p.group))).ToList();
         ui.ShowStandings($"{Name(winner)} vince!", why, rows, Leave);
     }
 }

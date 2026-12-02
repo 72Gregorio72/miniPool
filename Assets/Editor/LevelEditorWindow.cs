@@ -89,43 +89,16 @@ public class LevelEditorWindow : EditorWindow
 
     static string PathOf(int i) => $"{Dir}/level{i:00}.txt";
 
-    // multiplayer field pieces (Resources/Pieces/<name>.txt) are edited here too: piece set = editing that piece instead of a level
-    const string PieceDir = "Assets/Resources/Pieces";
-    const string DefaultPiece = "#####\n#...#\n#...#\n#...#\n#####\n";
-    [SerializeField] string piece;
-    [SerializeField] string newPieceName = "";
-    [SerializeField] bool pieceOverlay; // the piece goes on top of the table (LevelBuilder.OverlayTag), saved as that line
-    bool EditingPiece => !string.IsNullOrEmpty(piece);
     // the menu's table of a world (MenuView.TablePath): balls 1-15 on it = where that world's level balls sit
     [SerializeField] int menuWorld; // 1-based, 0 = not editing a menu table
     bool EditingMenu => menuWorld > 0;
-    bool Special => EditingPiece || EditingMenu; // no goal, par, fouls, cue
-    string CurrentPath => EditingMenu ? $"Assets/Resources/{MenuView.TablePath(menuWorld - 1)}.txt" : EditingPiece ? $"{PieceDir}/{piece}.txt" : PathOf(level);
-
-    static string[] PieceNames() => Directory.Exists(PieceDir)
-        ? Directory.GetFiles(PieceDir, "*.txt").Select(Path.GetFileNameWithoutExtension).OrderBy(n => n).ToArray()
-        : new string[0];
-
-    void LoadPiece(string name)
-    {
-        if (d.Moving) d.CancelClip();
-        piece = name;
-        menuWorld = 0;
-        var path = CurrentPath;
-        if (File.Exists(path)) SetText(File.ReadAllText(path), Vector2Int.zero);
-        else SetText(DefaultPiece, Vector2Int.zero);
-        pieceOverlay = File.Exists(path) && LevelBuilder.IsOverlay(File.ReadAllText(path));
-        draft = GetText(out draftMin);
-        dirty = !File.Exists(path);
-        Rebuild();
-    }
+    string CurrentPath => EditingMenu ? $"Assets/Resources/{MenuView.TablePath(menuWorld - 1)}.txt" : PathOf(level);
 
     // the menu table of world w (1-based): the file, else a new one = the regulation table with the balls where the menu prefab's
     // LevelSlots are now
     void LoadMenu(int w)
     {
         if (d.Moving) d.CancelClip();
-        piece = null;
         menuWorld = w;
         var path = CurrentPath;
         if (File.Exists(path)) SetText(File.ReadAllText(path), Vector2Int.zero);
@@ -164,39 +137,6 @@ public class LevelEditorWindow : EditorWindow
             EditorGUILayout.HelpBox("Tavolo del menu: le palle 1-15 sono i posti delle palle dei livelli di questo mondo. Niente bianca né obiettivo. In verticale sul telefono le palle restano sulla griglia 5 x 3.", MessageType.None);
     }
 
-    // second row: pick / create / delete a field piece
-    void PieceGUI()
-    {
-        var names = PieceNames();
-        using (new EditorGUILayout.HorizontalScope())
-        {
-            EditorGUILayout.LabelField("Pezzi online", GUILayout.Width(80));
-            int sel = EditingPiece ? System.Array.IndexOf(names, piece) : -1;
-            int pick = EditorGUILayout.Popup(sel, names);
-            if (pick != sel && pick >= 0 && ConfirmDiscard()) LoadPiece(names[pick]);
-            newPieceName = EditorGUILayout.TextField(newPieceName, GUILayout.Width(110));
-            bool valid = newPieceName.Trim().Length > 0 && newPieceName.IndexOfAny(Path.GetInvalidFileNameChars()) < 0 && !names.Contains(newPieceName.Trim());
-            using (new EditorGUI.DisabledScope(!valid))
-                if (GUILayout.Button("Nuovo pezzo") && ConfirmDiscard())
-                {
-                    LoadPiece(newPieceName.Trim());
-                    newPieceName = "";
-                }
-            using (new EditorGUI.DisabledScope(!EditingPiece))
-                if (GUILayout.Button("Elimina pezzo") && EditorUtility.DisplayDialog("Elimina pezzo", $"Eliminare il pezzo {piece}?", "Elimina", "Annulla"))
-                {
-                    AssetDatabase.DeleteAsset(CurrentPath);
-                    dirty = false;
-                    Load(level);
-                }
-        }
-        if (EditingPiece)
-        {
-            bool o = EditorGUILayout.ToggleLeft("Sovrapposizione: si piazza sopra il tavolo (panno o sponde), non attaccato di fianco", pieceOverlay);
-            if (o != pieceOverlay) { pieceOverlay = o; dirty = true; }
-        }
-    }
-
     static int[] LevelIndices() => Directory.Exists(Dir)
         ? Directory.GetFiles(Dir, "level*.txt").Select(f => int.TryParse(Path.GetFileNameWithoutExtension(f).Substring(5), out int n) ? n : 0)
             .Where(n => n > 0).OrderBy(n => n).ToArray()
@@ -232,7 +172,7 @@ public class LevelEditorWindow : EditorWindow
     void SetText(string text, Vector2Int min) => d.SetText(text, min);
 
     // levels only: par = fewest shots to win (crown), saved as the "tiri N" line
-    string GetText(out Vector2Int min) => d.GetText(out min, !Special);
+    string GetText(out Vector2Int min) => d.GetText(out min, !EditingMenu);
 
     bool Tool => LevelDraft.IsTool(brush);
 
@@ -302,13 +242,12 @@ public class LevelEditorWindow : EditorWindow
         var indices = LevelIndices();
         using (new EditorGUILayout.HorizontalScope())
         {
-            int sel = Special ? -1 : System.Array.IndexOf(indices, level);
+            int sel = EditingMenu ? -1 : System.Array.IndexOf(indices, level);
             int pick = EditorGUILayout.Popup(sel, indices.Select(i =>
                 $"Mondo {Worlds.WorldOf(i) + 1} {Worlds.ThemeOf(Worlds.WorldOf(i)).name}/" + (Worlds.IsSecret(i) ? "Livello segreto" : $"Livello {Worlds.BallOf(i)}")).ToArray());
             if (pick != sel && pick >= 0 && ConfirmDiscard()) Load(indices[pick]);
             if (GUILayout.Button("Nuovo") && ConfirmDiscard())
             {
-                piece = null;
                 menuWorld = 0;
                 level = indices.Count(i => !Worlds.IsSecret(i)) == 0 ? 1 : indices.Where(i => !Worlds.IsSecret(i)).Max() + 1; // secret levels (101..) are made by hand
                 SetText(DefaultTable + "8 36 15\n", Vector2Int.zero);
@@ -316,10 +255,9 @@ public class LevelEditorWindow : EditorWindow
                 Changed();
             }
             if (GUILayout.Button(dirty ? "Salva *" : "Salva")) Save();
-            using (new EditorGUI.DisabledScope(Special))
+            using (new EditorGUI.DisabledScope(EditingMenu))
                 if (GUILayout.Button("Prova ▶")) Test();
         }
-        PieceGUI();
         MenuGUI();
         // copy a level, pick another one, paste (from clipboard or from the in-game "Crea livelli"): it replaces the level shown (unsaved until Salva)
         using (new EditorGUILayout.HorizontalScope())
@@ -334,7 +272,7 @@ public class LevelEditorWindow : EditorWindow
             }
         } 
         EditorGUILayout.LabelField($"File: {CurrentPath}", EditorStyles.miniLabel);
-        if (!Special)
+        if (!EditingMenu)
         {
             int p = Mathf.Max(0, EditorGUILayout.IntField(new GUIContent("Tiri minimi (corona)", "Con quanti tiri si può finire il livello: chi ci riesce prende la corona. 0 = nessuna corona"), d.par));
             if (p != d.par) { d.par = p; dirty = true; draft = GetText(out draftMin); }
@@ -352,9 +290,6 @@ public class LevelEditorWindow : EditorWindow
         }
         bool solid = EditorGUILayout.Toggle(new GUIContent("Colonne piene (tutte)", "Tutto il livello: acceso, ogni casella rialzata è una colonna piena fino a quello che ha sotto (livelli vecchi); spento, nessuna. Per decidere casella per casella: \"Colonna piena sotto\" qui sotto."), d.solid);
         if (solid != d.solid) { d.solid = solid; dirty = true; draft = GetText(out draftMin); }
-        if (EditingPiece)
-            EditorGUILayout.HelpBox("Pezzo online: chiudilo con sponde. Quando si attacca, le sue sponde sovrapposte a quelle del tavolo si aprono dove c'è panno da entrambi i lati. Niente palle. Il centro del pezzo segue il mouse.", MessageType.None);
-
         bool wasPainting = painting;
         painting = EditorGUILayout.ToggleLeft("Disegna nella Scene view", painting);
         if (wasPainting && !painting) EndHover();
@@ -430,7 +365,7 @@ public class LevelEditorWindow : EditorWindow
         GUI.backgroundColor = Color.white;
 
         if (!EditingMenu)
-            foreach (var warning in d.Validate(EditingPiece ? 0 : Worlds.BallOf(level))) EditorGUILayout.HelpBox(warning, MessageType.Warning);
+            foreach (var warning in d.Validate(Worlds.BallOf(level))) EditorGUILayout.HelpBox(warning, MessageType.Warning);
         EditorGUILayout.EndScrollView();
     }
 
@@ -621,7 +556,7 @@ public class LevelEditorWindow : EditorWindow
             return;
         }
         SetText(text, Vector2Int.zero);
-        if (!Special)
+        if (!EditingMenu)
         {
             d.theme = -1; // game levels take their world's theme
             d.SetGoal(Worlds.BallOf(level));
@@ -646,7 +581,7 @@ public class LevelEditorWindow : EditorWindow
         LevelBuilder.SetTheme(Worlds.ThemeOf(EditingMenu ? menuWorld - 1 : Worlds.WorldOf(level)));
         var lv = LevelBuilder.Build(GetText(out var min), PreviewName);
         lv.root.position = new Vector3(min.x, 0, min.y);
-        if (!Special) CueController.AimPreview(lv, d.cueAngle);
+        if (!EditingMenu) CueController.AimPreview(lv, d.cueAngle);
         LevelBuilder.CannonMarks(lv);
         LevelBuilder.LinkMarks(lv);
         foreach (var t in lv.root.GetComponentsInChildren<Transform>(true))
@@ -672,7 +607,6 @@ public class LevelEditorWindow : EditorWindow
     void Load(int i)
     {
         if (d.Moving) d.CancelClip(); // a pick-up belongs to the level it came from; a copy travels
-        piece = null;
         menuWorld = 0;
         level = i;
         var path = PathOf(i);
@@ -686,7 +620,6 @@ public class LevelEditorWindow : EditorWindow
     {
         Directory.CreateDirectory(Path.GetDirectoryName(CurrentPath));
         var text = GetText(out _);
-        if (EditingPiece && pieceOverlay) text = LevelBuilder.AddLines(text, LevelBuilder.OverlayTag + "\n");
         File.WriteAllText(CurrentPath, text);
         AssetDatabase.ImportAsset(CurrentPath);
         dirty = false;

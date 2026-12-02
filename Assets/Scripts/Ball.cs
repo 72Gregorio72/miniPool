@@ -6,7 +6,6 @@ public class Ball : MonoBehaviour
     public const float Radius = 0.25f;
 
     public int number;          // 0 = cue, 8 = black
-    public int owner = -1;      // multiplayer: player that owns this cue / 8 (-1 = shared)
     public Vector3 v, w;        // linear and angular velocity
     public bool falling;
     public bool airborne;       // launched by a fan or rolled off a step down, lands where it comes down

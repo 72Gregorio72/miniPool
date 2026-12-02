@@ -21,7 +21,7 @@ public class CloudSync : MonoBehaviour
     public const string WalletKey = "MiniPool.wallet", DeviceKey = "MiniPool.device";
     const string Earned = "MiniPool.earned.", Spent = "MiniPool.spent.", Lives = "MiniPool.lives.", Shots = "MiniPool.shots.", Best = "MiniPool.best.";
     static readonly string[] LevelKeys = { "MiniPool.done.", "MiniPool.easy.", "MiniPool.harddone.", Best, Lives, Shots };
-    static readonly string[] Selections = { "MiniPool.skin", "MiniPool.cue", "MiniPool.table" };
+    static readonly string[] Selections = { "MiniPool.skin", "MiniPool.skinId", "MiniPool.cue", "MiniPool.table" }; // skin = the old index, skinId = by name (BallArt.SelectedSkin)
 
     /// <summary>Last sync: true = the cloud has everything, false = offline or failed, null = not yet.</summary>
     public static bool? Synced { get; private set; }

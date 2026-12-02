@@ -49,6 +49,9 @@ public class Net : IDisposable
         if (!AuthenticationService.Instance.IsSignedIn) await AuthenticationService.Instance.SignInAnonymouslyAsync();
     }
 
+    /// <summary>Offline match (vs the computer): a host with no driver, so every Send / Update / Kick does nothing.</summary>
+    public static Net Local() => new() { IsHost = true, Code = "" };
+
     public async Task Host(int maxPlayers)
     {
         await SignIn();
@@ -87,31 +90,36 @@ public class Net : IDisposable
         conns[from - 1] = default;
     }
 
-    // quick match: the open lobbies are public sessions carrying the Relay join code in a property
-    const string CodeKey = "code";
+    // quick match: the open lobbies are public sessions carrying the Relay join code and the game mode in properties
+    const string CodeKey = "code", ModeKey = "mode";
 
-    /// <summary>Join code of an open public match, null if there is none.</summary>
-    public static async Task<string> FindQuick()
+    /// <summary>Join code of an open public match of this mode, null if there is none.</summary>
+    public static async Task<string> FindQuick(string mode)
     {
         await SignIn();
         var found = await MultiplayerService.Instance.QuerySessionsAsync(new QuerySessionsOptions
         {
-            Count = 10, // no filter: a match is deleted from the list when it starts or closes (Unpublish)
+            Count = 20, // shortcut: newest 20, filtered by mode here (not on the server), index the property if lists ever grow past that
             SortOptions = { new SortOption(SortOrder.Descending, SortField.CreationTime) },
         });
         foreach (var s in found.Sessions)
-            if (s.Properties != null && s.Properties.TryGetValue(CodeKey, out var p) && !string.IsNullOrEmpty(p.Value)) return p.Value;
+            if (s.Properties != null && s.Properties.TryGetValue(ModeKey, out var m) && m.Value == mode
+                && s.Properties.TryGetValue(CodeKey, out var p) && !string.IsNullOrEmpty(p.Value)) return p.Value;
         return null;
     }
 
-    /// <summary>Host: list this match for quick match (strangers find it with FindQuick).</summary>
-    public async Task Publish(int maxPlayers)
+    /// <summary>Host: list this match for quick match (strangers looking for the same mode find it with FindQuick).</summary>
+    public async Task Publish(int maxPlayers, string mode)
     {
         listing = await MultiplayerService.Instance.CreateSessionAsync(new SessionOptions
         {
             MaxPlayers = maxPlayers,
             IsPrivate = false,
-            SessionProperties = new() { [CodeKey] = new SessionProperty(Code, VisibilityPropertyOptions.Public) },
+            SessionProperties = new()
+            {
+                [CodeKey] = new SessionProperty(Code, VisibilityPropertyOptions.Public),
+                [ModeKey] = new SessionProperty(mode, VisibilityPropertyOptions.Public),
+            },
         });
     }
 

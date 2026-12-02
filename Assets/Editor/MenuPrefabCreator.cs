@@ -34,7 +34,7 @@ static class MenuPrefabCreator
         Create();
     }
 
-    const int Version = 12; // 2: popup = only the preview, world select panel; 3: UI glued to the table, fewer texts;
+    const int Version = 14; // 14: the gacha machine (glass dome) instead of the slot machine, home item "GACHA"; 13: the slot machine left of the cue rack + home item "SLOT MACHINE"; 2: popup = only the preview, world select panel; 3: UI glued to the table, fewer texts;
     // 4: world cards with preview / dots / highlight, skin page on the upright table; 5: the room is the menu (home camera
     // from 3/4, skin tray on a side table); 6: home camera higher and farther, the whole table right of the items; 7: square ball tray; 8: the room
     // as objects in the prefab (placed by hand); 9: room size in MenuView (walls generated), lounge corner right of the
@@ -90,6 +90,12 @@ static class MenuPrefabCreator
             if (v.layoutVersion < 10) BakeRoom(v);
             else if (v.layoutVersion < 11 && v.room) { RoomExtras(v, v.room); SaveRoomAssets(v.room, false); }
             else if (v.layoutVersion < 12 && v.room) ClearDoorway(v.room);
+            if (v.layoutVersion < 13) SlotItem(v);
+            if (v.layoutVersion < 14)
+            {
+                if (v.layoutVersion >= 10 && v.room) { GachaCorner(v, v.room); SaveRoomAssets(v.room, false); } // older ones got it in BakeRoom
+                if (v.homeItems is { Length: > 4 } items && items[4] && items[4].GetComponentInChildren<Text>() is { } t) { items[4].name = t.text = "GACHA"; }
+            }
             v.layoutVersion = Version;
             PrefabUtility.SaveAsPrefabAsset(root, Path);
             Debug.Log($"MiniPool: {Path} aggiornato alla versione {Version}");
@@ -229,6 +235,7 @@ static class MenuPrefabCreator
         LevelBuilder.RoomFurniture(table, table.center, v.roomSize, room);
         Lounge(v, room, table.center);
         RoomExtras(v, room);
+        GachaCorner(v, room);
         LevelBuilder.PaintRoom(room);
         Object.DestroyImmediate(lv.root.gameObject);
         v.room = room;
@@ -342,10 +349,92 @@ static class MenuPrefabCreator
             dark.localPosition = new Vector3(0, 2.15f * M / 2, 0.16f);
             dark.localScale = new Vector3(dark.localScale.x, dark.localScale.y, 0.28f);
         }
-        var b = Bounds(door);
+        ClearPaintings(room, door);
+    }
+
+    // paintings in front of a room object go
+    static void ClearPaintings(Transform room, Transform obj)
+    {
+        var b = Bounds(obj);
         b.Expand(0.6f);
         for (int i = room.childCount - 1; i >= 0; i--)
             if (room.GetChild(i).name.StartsWith("Painting") && Bounds(room.GetChild(i)).Intersects(b)) Object.DestroyImmediate(room.GetChild(i).gameObject);
+    }
+
+    // v14: the gacha machine (GameUI.Slot) where the old slot machine stood (it goes), else in the corner left of the cue rack
+    // seen facing it, its back to the rack's wall. Named children the code looks for (numbers from gacha_machine in
+    // make_models.py, meters x M; Blender -Y = front = +z here, Blender +x = -x here: x1 on the viewer's left = +x); its camera
+    // sees it from the room, the machine left of the page's texts
+    static void GachaCorner(MenuView v, Transform room)
+    {
+        Vector3 pos;
+        Quaternion rot;
+        var old = v.slotMachine ? v.slotMachine : room.Find("SlotMachine");
+        if (old)
+        {
+            (pos, rot) = (old.position, old.rotation);
+            Object.DestroyImmediate(old.gameObject);
+        }
+        else
+        {
+            var rack = LevelBuilder.FindDeep(room, "CueRack");
+            if (!rack) return;
+            var c = new Vector3(9, 0, 5); // the menu table's center (PoolTable)
+            var fwd = Vector3.ProjectOnPlane(rack.forward, Vector3.up).normalized; // into the room
+            var left = Vector3.ProjectOnPlane(rack.right, Vector3.up).normalized; // left of the rack seen from the room
+            float edge = Vector3.Dot(c - rack.position, left) + Mathf.Abs(left.x) * v.roomSize.x / 2 + Mathf.Abs(left.z) * v.roomSize.z / 2; // to the side wall
+            pos = rack.position + left * Mathf.Max(LevelBuilder.RackHalf + 4, edge - 5) + fwd * (0.36f * M + 0.15f);
+            pos.y = -LevelBuilder.TableHeight;
+            rot = Quaternion.LookRotation(fwd);
+        }
+        var machine = new GameObject("GachaMachine").transform;
+        machine.SetParent(room, false);
+        machine.SetPositionAndRotation(pos, rot);
+        Transform Empty(string name, Vector3 local)
+        {
+            var t = new GameObject(name).transform;
+            t.SetParent(machine, false);
+            t.localPosition = local * M;
+            return t;
+        }
+        GameObject Part(Transform parent, string name, PrimitiveType fallback, Vector3 local, Vector3 size, Color color) =>
+            LevelBuilder.Visual(name, fallback, parent.TransformPoint(local * M), size * M, parent.rotation, color, parent);
+        Part(machine, "GachaMachine", PrimitiveType.Cube, new Vector3(0, 0.93f, 0.025f), new Vector3(0.72f, 1.86f, 0.67f), new Color(0.85f, 0.12f, 0.14f));
+        var dome = Part(machine, "GachaDome", PrimitiveType.Sphere, new Vector3(0, 1.37f, 0), Vector3.one * 0.8f, new Color(0.75f, 0.9f, 1f)).transform;
+        GameUI.GlassDome(dome, GameUI.GachaGlass()); // saved in RoomAssets with the room
+        Empty("GachaBalls", new Vector3(0, 1.37f, 0)); // the dome's center: the code fills it
+        var light = Empty("GachaLight", new Vector3(0, 1.37f, 0)).gameObject.AddComponent<Light>();
+        (light.type, light.range, light.intensity, light.shadows, light.enabled) = (LightType.Point, 0.42f * M, 0, LightShadows.None, false); // only the dome
+        foreach (var (name, x) in new[] { ("GachaButton1", 0.15f), ("GachaButton10", -0.15f) })
+        {
+            var push = Empty(name + "Push", new Vector3(x, 0.66f, 0.33f)); // the cap's center at rest; the code pushes it along -forward
+            Part(push, name, PrimitiveType.Cylinder, Vector3.zero, new Vector3(0.12f, 0.12f, 0.05f), new Color(1f, 0.8f, 0.15f));
+        }
+        Empty("GachaHole", new Vector3(0, 0.23f, 0.12f)); // a ball (7 cm) at the back of the exit tunnel
+        var hl = Empty("GachaHoleLight", new Vector3(0, 0.27f, 0.15f)).gameObject.AddComponent<Light>();
+        (hl.type, hl.range, hl.intensity, hl.shadows, hl.enabled) = (LightType.Point, 0.25f * M, 0, LightShadows.None, false);
+        Empty("GachaTray", new Vector3(0, 0.23f, 0.27f)); // the won ball's center on the tray (GameUI.SlotBallScale 2: radius 0.5 = 7 cm)
+        v.slotMachine = machine;
+        v.slotView = Cam(v, v.slotView, "SlotCamera", machine.TransformPoint(new Vector3(-3.2f, 7, 18)), machine.TransformPoint(new Vector3(-3.2f, 5.6f, 0)), 50);
+        ClearPaintings(room, machine);
+    }
+
+    // v13: "SLOT MACHINE" in the home after "SKIN": a copy of the Skin item one step down, the items after it one step down too
+    static void SlotItem(MenuView v)
+    {
+        var items = v.homeItems;
+        if (items == null || items.Length != 6 || !items[3] || !items[4]) return;
+        var skin = (RectTransform)items[3].transform;
+        var copy = Object.Instantiate(items[3], skin.parent);
+        copy.name = "SLOT MACHINE";
+        copy.transform.SetSiblingIndex(skin.GetSiblingIndex() + 1);
+        var step = ((RectTransform)items[4].transform).anchoredPosition - skin.anchoredPosition;
+        ((RectTransform)copy.transform).anchoredPosition = skin.anchoredPosition + step;
+        for (int i = 4; i < 6; i++) if (items[i]) ((RectTransform)items[i].transform).anchoredPosition += step;
+        var t = copy.GetComponentInChildren<Text>();
+        t.text = "SLOT MACHINE";
+        t.color = Cream;
+        v.homeItems = new[] { items[0], items[1], items[2], items[3], copy, items[4], items[5] };
     }
 
     static Bounds Bounds(Transform t)
@@ -554,7 +643,7 @@ static class MenuPrefabCreator
         Txt(v.home, "Caption", "BILIARDO  ·  MINIGOLF", body, 22, Gold, new Vector2(x, -172), new Vector2(800, 30));
         Txt(v.home, "Title", "MINIPOOL", title, 150, Cream, new Vector2(x - 6, -265), new Vector2(1200, 180));
         Txt(v.home, "Subtitle", "Biliardo, minigolf e niente falli.", body, 26, new Color(Cream.r, Cream.g, Cream.b, 0.8f), new Vector2(x, -360), new Vector2(900, 34)).fontStyle = FontStyle.Italic;
-        var names = new[] { "GIOCA", "MULTIPLAYER", "CREA LIVELLI", "SKIN", "IMPOSTAZIONI", "ESCI" };
+        var names = new[] { "GIOCA", "MULTIPLAYER", "CREA LIVELLI", "SKIN", "GACHA", "IMPOSTAZIONI", "ESCI" };
         for (int i = 0; i < names.Length; i++)
         {
             var b = Btn(v.home, names[i], Color.clear, null, new Vector2(x + 40, -472 - i * 68), new Vector2(520, 62), 40, i == 0 ? Gold : Cream, TextAnchor.MiddleLeft);

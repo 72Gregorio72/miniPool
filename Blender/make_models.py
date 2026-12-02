@@ -854,6 +854,21 @@ def desk_chair():
     export(join(parts, "DeskChair"), "DeskChair")
 
 
+def bezel(sw, sh, bz, cz):
+    # the monitor's frame as one piece, like a real CRT: chamfered outer edge, flat front, a sloped lip down to the screen
+    # rings (half width, half height, y) from the back of the outer side to the screen's edge, 4 corners each
+    rings = [(sw / 2 + bz, sh / 2 + bz, -0.020), (sw / 2 + bz, sh / 2 + bz, -0.030), (sw / 2 + bz - 0.006, sh / 2 + bz - 0.006, -0.036),
+             (sw / 2 + 0.014, sh / 2 + 0.014, -0.036), (sw / 2, sh / 2, -0.022)]
+    verts = [(sx * hx, y, cz + sz * hz) for hx, hz, y in rings for sx, sz in ((-1, -1), (1, -1), (1, 1), (-1, 1))]
+    faces = [(r * 4 + k, r * 4 + (k + 1) % 4, (r + 1) * 4 + (k + 1) % 4, (r + 1) * 4 + k) for r in range(len(rings) - 1) for k in range(4)]
+    obj = mesh_object("Bezel", verts, faces)
+    front = next(p for p in obj.data.polygons if abs(p.center.y + 0.036) < 1e-4)
+    if front.normal.y > 0:  # the front faces the viewer (-Y)
+        obj.data.flip_normals()
+    obj.data.materials.append(material("PcCase"))
+    return obj
+
+
 def computer():
     # retro desk computer (multiplayer corner): thick-bezel monitor on a neck and foot, keyboard and mouse in front; faces -Y
     # Screen = flat 16:9 quad facing -Y, recessed 1.2 cm in the bezel: Unity puts a real canvas on it
@@ -868,9 +883,8 @@ def computer():
              chamfer_box("Foot", (0.26, 0.2, 0.025), 0.008, "PcCase", location=(0, 0.08, 0.0125)),
              chamfer_box("Keyboard", (0.45, 0.15, 0.022), 0.006, "PcCase", location=(0, -0.24, 0.011)),
              chamfer_box("Mouse", (0.06, 0.1, 0.03), 0.012, "PcCase", location=(0.27, -0.23, 0.015))]
-    for x, z, w, h in ((0, sh / 2 + bz / 2, sw + 2 * bz, bz), (0, -sh / 2 - bz / 2, sw + 2 * bz, bz),
-                       (-sw / 2 - bz / 2, 0, bz, sh), (sw / 2 + bz / 2, 0, bz, sh)):  # bezel bars in front of the screen
-        parts.append(chamfer_box("Bezel", (w, 0.016, h), 0.006, "PcCase", location=(x, -0.028, cz + z)))
+    parts.append(bezel(sw, sh, bz, cz))
+    parts.append(chamfer_box("Power", (0.022, 0.012, 0.014), 0.003, "PcKeys", location=(sw / 2 - 0.015, -0.038, cz - sh / 2 - bz / 2)))
     pitch = 0.042
     for row in range(3):  # 3 rows of 10 keys + space row
         for k in range(10):
@@ -933,6 +947,182 @@ def poster_frame():
     export(frame, "PosterFrame")
 
 
+def recess(obj, size, location, mat):
+    # boolean hole in obj, its inside faces get mat (the window of the reels, the ball tray)
+    bpy.ops.mesh.primitive_cube_add(size=1, location=location)
+    hole = bpy.context.active_object
+    hole.scale = size
+    hole.data.materials.append(material(mat))
+    mod = obj.modifiers.new("cut", "BOOLEAN")
+    mod.operation, mod.object, mod.solver, mod.material_mode = "DIFFERENCE", hole, "EXACT", "TRANSFER"
+    bpy.ops.object.select_all(action="DESELECT")
+    bpy.context.view_layer.objects.active = obj
+    bpy.ops.object.modifier_apply(modifier=mod.name)
+    bpy.data.objects.remove(hole)
+    return obj
+
+
+def slot_machine():
+    # casino slot machine of the menu room (GameUI.Slot): red cabinet, gold trim, lit sign; faces -Y, base on z = 0, centered
+    # in x. Bounds x +-0.425, y -0.36..0.3, z 0..1.85: MenuPrefabCreator.SlotCorner places reels, lever and tray from these.
+    # Reel window = recess x +-0.31, z 1.11..1.39, y -0.2 (front) back to -0.1: three SlotReel (0.18 long, apothem 0.13)
+    # at x -0.2 / 0 / 0.2, z 1.25, y -0.065. Ball tray = recess x +-0.18, z 0.2..0.36, y -0.3 back to -0.15, a lip in front.
+    reset()
+    base = recess(chamfer_box("Base", (0.8, 0.6, 0.9), 0.03, "SlotBody", location=(0, 0, 0.45)), (0.36, 0.3, 0.16), (0, -0.3, 0.28), "SlotDark")
+    upper = chamfer_box("Upper", (0.8, 0.5, 0.75), 0.03, "SlotBody", location=(0, 0.05, 1.275))
+    recess(upper, (0.62, 0.2, 0.28), (0, -0.2, 1.25), "SlotDark")
+    parts = [base, upper,
+             chamfer_box("Sign", (0.85, 0.6, 0.2), 0.04, "SlotSign", "SlotLight", location=(0, 0, 1.75)),
+             chamfer_box("Ledge", (0.82, 0.14, 0.04), 0.012, "SlotSign", location=(0, -0.25, 0.92)),
+             chamfer_box("Lip", (0.4, 0.06, 0.06), 0.012, "SlotSign", location=(0, -0.33, 0.23)),
+             chamfer_box("Coin", (0.06, 0.02, 0.1), 0.005, "SlotDark", location=(0.26, -0.305, 0.7))]
+    for x, z, w, h in ((0, 1.405, 0.7, 0.03), (0, 1.095, 0.7, 0.03), (-0.335, 1.25, 0.03, 0.34), (0.335, 1.25, 0.03, 0.34)):
+        parts.append(chamfer_box("Frame", (w, 0.03, h), 0.008, "SlotSign", location=(x, -0.21, z)))  # gold frame of the window
+    for k in range(5):  # bulbs on the sign
+        parts.append(blob("Bulb", (-0.32 + 0.16 * k, -0.3, 1.75), (0.03, 0.02, 0.03), "SlotLight", segments=8, rings=3))
+    export(join(parts, "SlotMachine"), "SlotMachine")
+
+
+def slot_reel():
+    # one reel: an 8-sided prism along X, face k (normal at 45k degrees from -Y toward +Z) colored by rarity k % 4
+    # (RarityCommon, RarityUncommon, RarityRare, RarityLegendary): Unity turns it by 45 * k around its x to show face k
+    # in front (GameUI.Slot). Apothem 0.13, length 0.18, ends dark
+    reset()
+    a, L = 0.13, 0.18
+    R = a / math.cos(math.radians(22.5))
+    ring = [(-R * math.cos(math.radians(45 * k - 22.5)), R * math.sin(math.radians(45 * k - 22.5))) for k in range(8)]
+    verts = [(-L / 2, y, z) for y, z in ring] + [(L / 2, y, z) for y, z in ring]
+    faces = [(k, (k + 1) % 8, 8 + (k + 1) % 8, 8 + k) for k in range(8)] + [tuple(range(8)), tuple(range(15, 7, -1))]
+    obj = mesh_object("SlotReel", verts, faces)
+    for m in ("RarityCommon", "RarityUncommon", "RarityRare", "RarityLegendary", "SlotDark"):
+        obj.data.materials.append(material(m))
+    for i, poly in enumerate(obj.data.polygons):
+        poly.material_index = i % 4 if i < 8 else 4  # side k spans 45k - 22.5 .. 45k + 22.5: its normal is at 45k
+    export(obj, "SlotReel")
+
+
+def slot_lever():
+    # the lever on the machine's side: chrome mount (the hinge at z = 0), rod up, red knob; Unity tilts it around x
+    reset()
+    parts = [chamfer_box("Mount", (0.06, 0.1, 0.1), 0.015, "Metal"),
+             lathe("Rod", [(0, 0.012, 0), (0.42, 0.012, 0)], ["Metal"], segments=8),
+             blob("Knob", (0, 0, 0.45), (0.045, 0.045, 0.045), "SlotKnob", segments=8, rings=4)]
+    export(join(parts, "SlotLever"), "SlotLever")
+
+
+def flat_star(name, points, r_out, r_in, depth, mat, phase=math.pi / 2):
+    # flat star / rhombus (points = 2) in the XZ plane, back at y = 0, front at y = -depth; triangle fan (no concave ngons)
+    rim = []
+    for k in range(2 * points):
+        a, r = phase + math.pi * k / points, (r_out if k % 2 == 0 else r_in)
+        rim.append((r * math.cos(a), r * math.sin(a)))
+    n = len(rim)
+    verts = [(0, -depth, 0), (0, 0, 0)] + [(x, -depth, z) for x, z in rim] + [(x, 0, z) for x, z in rim]
+    faces = []
+    for k in range(n):
+        a, b = k, (k + 1) % n
+        faces += [(0, 2 + a, 2 + b), (1, 2 + n + b, 2 + n + a), (2 + a, 2 + n + a, 2 + n + b, 2 + b)]
+    obj = mesh_object(name, verts, faces)
+    obj.data.materials.append(material(mat))
+    return obj
+
+
+def gacha_machine():
+    # gumball / gashapon gacha machine of the menu room (replaces the slot machine): red cabinet, gold trim, glass dome (model
+    # GachaDome), gold cap. Faces -Y, base on z = 0, centered in x and y. Bounds x +-0.36, y -0.36..0.31, z 0..1.86.
+    # Cabinet z 0..0.95 (0.72 x 0.62, y -0.31..0.31): gold plinth z 0..0.08, red body 0.68 x 0.58, front panel in relief
+    # (front face y = -0.31, x +-0.30, z 0.12..0.86) with a gold frame, gold top rim z 0.90..0.95.
+    # Collar: gold ring on top, z 0.95..1.0, outer apothem 0.31 (fits the cabinet depth). Dome (separate model): r 0.40,
+    # center (0, 0, 1.37). Cap: gold, z 1.76..1.86, r max 0.15, with a knob (floats: the dome reaches it).
+    # Exit hole: x +-0.13, z 0.16..0.38 on the front face, tunnel back to y = -0.05, inside faces GachaChute (Unity makes them
+    # glow with the rarity color), gold frame around. Tray in front up to y = -0.36, floor at z 0.16: the won ball (r 0.07)
+    # rests at (0, -0.27, 0.23).
+    # Buttons: gold housings (inner r 0.07, outer 0.095, front y -0.335) centered at z 0.66, x -0.15 (x1) and x +0.15 (x10);
+    # seen from the front (viewer on -Y looking at +Y, +X is the viewer's right) x1 is on the LEFT, x10 on the right.
+    # Dark disk at the back of each housing, y -0.311. Coin slot plate above at (0, z 0.80), gold rhombus between the buttons.
+    reset()
+    c = math.cos(math.pi / 16)  # lathe flat sides face the axes: radius / c = exact apothem
+
+    def ring(name, x, z, r_in, r_out, y0, y1, mat, n=16):  # annulus along Y (button housing)
+        verts, faces = [], []
+        for s in range(n):
+            a = 2 * math.pi * (s + 0.5) / n
+            for r in (r_in, r_out):
+                for y in (y0, y1):
+                    verts.append((x + r * math.cos(a), y, z + r * math.sin(a)))
+        for s in range(n):
+            i, j = 4 * s, 4 * ((s + 1) % n)  # 0 in/y0, 1 in/y1, 2 out/y0, 3 out/y1
+            faces += [(i, j, j + 1, i + 1), (i + 2, i + 3, j + 3, j + 2), (i + 1, j + 1, j + 3, i + 3), (i, i + 2, j + 2, j)]
+        obj = mesh_object(name, verts, faces)
+        obj.data.materials.append(material(mat))
+        return obj
+
+    def disk(name, x, y, z, r, d, mat):  # 16-sided disk facing -Y, back at y, front at y - d
+        obj = lathe(name, [(0, r / c, 0), (d, r / c, 0)], [mat], segments=16)
+        obj.rotation_euler = (math.radians(90), 0, 0)  # +90: profile z -> -Y
+        obj.location = (x, y, z)
+        return obj
+
+    hole = ((0.26, 0.30, 0.22), (0, -0.20, 0.27))  # cutter size / center: x +-0.13, y -0.35..-0.05, z 0.16..0.38
+    body = recess(chamfer_box("Body", (0.68, 0.58, 0.82), 0.025, "GachaBody", location=(0, 0, 0.49)), *hole, "GachaChute")
+    panel = recess(chamfer_box("Panel", (0.6, 0.03, 0.74), 0.012, "GachaBody", location=(0, -0.295, 0.49)), *hole, "GachaChute")
+    parts = [body, panel,
+             chamfer_box("Plinth", (0.72, 0.62, 0.08), 0.02, "GachaTrim", location=(0, 0, 0.04)),
+             chamfer_box("TopRim", (0.72, 0.62, 0.05), 0.015, "GachaTrim", location=(0, 0, 0.925)),
+             lathe("Collar", [(0.95, 0.31 / c, 0), (0.975, 0.31 / c, 0), (0.985, 0.29 / c, 0), (1.0, 0.25 / c, 0)],
+                   ["GachaTrim"], segments=16),
+             lathe("Cap", [(1.76, 0.085, 0), (1.78, 0.15, 0), (1.80, 0.15, 0), (1.815, 0.11, 0), (1.825, 0.03, 0),
+                           (1.835, 0.03, 0), (1.84, 0.045, 0), (1.855, 0.04, 0), (1.86, 0.015, 0)], ["GachaTrim"], segments=12),
+             # tray: dark floor flush with the tunnel floor (z 0.16), gold lip in front up to y -0.36, gold cheeks
+             chamfer_box("Tray", (0.3, 0.06, 0.06), 0.01, "GachaTrim", "GachaDark", location=(0, -0.33, 0.13)),
+             chamfer_box("TrayLip", (0.3, 0.02, 0.09), 0.008, "GachaTrim", location=(0, -0.35, 0.155)),
+             chamfer_box("CoinPlate", (0.09, 0.02, 0.1), 0.008, "GachaTrim", location=(0, -0.315, 0.8)),
+             chamfer_box("CoinSlot", (0.016, 0.012, 0.06), 0.004, "GachaDark", location=(0, -0.326, 0.8)),
+             chamfer_box("Band", (0.56, 0.012, 0.02), 0.004, "GachaTrim", location=(0, -0.315, 0.49))]
+    for x in (-1, 1):
+        parts.append(chamfer_box("TrayCheek", (0.02, 0.07, 0.08), 0.006, "GachaTrim", location=(0.14 * x, -0.325, 0.16)))
+    for x, z, w, h in ((0, 0.13, 0.62, 0.02), (0, 0.85, 0.62, 0.02), (-0.3, 0.49, 0.02, 0.74), (0.3, 0.49, 0.02, 0.74),  # panel frame
+                       (0, 0.395, 0.32, 0.03), (-0.145, 0.28, 0.03, 0.25), (0.145, 0.28, 0.03, 0.25)):  # exit hole frame
+        parts.append(chamfer_box("Frame", (w, 0.015, h), 0.005, "GachaTrim", location=(x, -0.3175, z)))
+    for x in (-0.15, 0.15):  # button housings, x1 at -0.15 (left from the front), x10 at +0.15
+        parts.append(ring("Housing", x, 0.66, 0.07, 0.095, -0.30, -0.335, "GachaTrim"))
+        parts.append(disk("Socket", x, -0.305, 0.66, 0.072, 0.006, "GachaDark"))
+    gem = flat_star("Gem", 2, 0.045, 0.028, 0.012, "GachaTrim")  # rhombus between the buttons
+    gem.location = (0, -0.31, 0.66)
+    parts.append(gem)
+    for x in (-1, 1):  # big gold rhombus on each side
+        side = flat_star("SideGem", 2, 0.14, 0.09, 0.01, "GachaTrim")
+        side.rotation_euler = (0, 0, math.radians(-90 * x))  # front (-Y) turned to +-X
+        side.location = (0.34 * x, 0, 0.5)
+        parts.append(side)
+    export(join(parts, "GachaMachine"), "GachaMachine")
+
+
+def gacha_dome():
+    # glass dome of the gacha machine: low poly sphere r 0.40 (16 sides x 8 bands, flat sides on the axes so the bounds are
+    # exact), center (0, 0, 1.37): bounds x/y +-0.40, z 0.97..1.77. One material GachaGlass, faces outward
+    reset()
+    rings, c = 8, math.cos(math.pi / 16)
+    prof = [(1.37 - 0.4 * math.cos(math.pi * k / rings), max(0.4 * math.sin(math.pi * k / rings), 1e-3) / c, 0) for k in range(rings + 1)]
+    export(lathe("GachaDome", prof, ["GachaGlass"], segments=16), "GachaDome")
+
+
+def gacha_button(name, symbol):
+    # push cap of a gacha button (Unity pushes it in along Y): 16-sided cylinder on the Y axis, r 0.06, 0.05 long, front (-Y)
+    # domed; bounds x +-0.06, y -0.025..0.025, z +-0.06. Flat GachaDark symbol on the face: dot (x1) or 5-point star (x10)
+    reset()
+    c = math.cos(math.pi / 16)
+    cap = lathe(name, [(-0.025, 0.06 / c, 0), (0.008, 0.06 / c, 0), (0.017, 0.05 / c, 0), (0.021, 0.036 / c, 0)], [name], segments=16)
+    cap.rotation_euler = (math.radians(90), 0, 0)  # +90: profile z -> -Y, front face at y -0.021
+    if symbol == "dot":
+        mark = lathe("Dot", [(0.019, 0.016 / c, 0), (0.025, 0.016 / c, 0)], ["GachaDark"], segments=8)
+        mark.rotation_euler = (math.radians(90), 0, 0)
+    else:
+        mark = flat_star("Star", 5, 0.03, 0.013, 0.006, "GachaDark")
+        mark.location = (0, -0.019, 0)
+    export(join([cap, mark], name), name)
+
+
 ALL = dict(Cue=cue, Ball=ball, Pillar=pillar, Spikes=spikes, TimedSpikes=timed_spikes, Fan=fan, FanBlades=fan_blades,
            Booster=booster, Leg=leg, PortalBlue=lambda: portal("PortalBlue"), PortalOrange=lambda: portal("PortalOrange"),
            Bumper=bumper, Button=button, Manhole=manhole, Gate=lambda: wall_block("Gate"),
@@ -942,7 +1132,10 @@ ALL = dict(Cue=cue, Ball=ball, Pillar=pillar, Spikes=spikes, TimedSpikes=timed_s
            Penguin=penguin, PenguinZone=penguin_zone,
            WormJawUp=lambda: worm_jaw("WormJawUp", True), WormJawDown=lambda: worm_jaw("WormJawDown", False),
            WormSegment=worm_segment, WormSand=worm_sand, BallTray=ball_tray, Armchair=armchair, CoffeeTable=coffee_table,
-           Desk=desk, DeskChair=desk_chair, Computer=computer, Door=door, PosterFrame=poster_frame)
+           Desk=desk, DeskChair=desk_chair, Computer=computer, Door=door, PosterFrame=poster_frame,
+           SlotMachine=slot_machine, SlotReel=slot_reel, SlotLever=slot_lever,
+           GachaMachine=gacha_machine, GachaDome=gacha_dome, GachaButton1=lambda: gacha_button("GachaButton1", "dot"),
+           GachaButton10=lambda: gacha_button("GachaButton10", "star"))
 
 # names after "--" generate only those models: blender -b -P Blender/make_models.py -- PocketSide PocketCorner
 import sys

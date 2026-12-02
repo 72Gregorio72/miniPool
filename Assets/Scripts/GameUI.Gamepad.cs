@@ -14,7 +14,7 @@ public partial class GameUI
     Vector2 lastSelected = new(float.NaN, 0); // screen point of the last selected button
     static readonly Selectable[] selectables = new Selectable[256];
 
-    bool OwnNav => screen is Page.Home or Page.Worlds or Page.Levels or Page.Skins or Page.Cues or Page.Pads or Page.Editor;
+    bool OwnNav => screen is Page.Home or Page.Worlds or Page.Levels or Page.Skins or Page.Cues or Page.Slot or Page.Pads or Page.Editor;
 
     void UpdatePad()
     {

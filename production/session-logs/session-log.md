@@ -4135,3 +4135,183 @@ production/session-logs/session-cost.md
 production/session-logs/session-log.md
 ---
 
+## Session End: 20261202_195509
+### Commits
+4c2599f uiMenuUpdated
+---
+
+## Session End: 20261202_200256
+### Commits
+4c2599f uiMenuUpdated
+### Uncommitted Changes
+production/session-logs/.session-end.hash
+production/session-logs/session-log.md
+---
+
+## Session End: 20261202_201228
+### Commits
+4c2599f uiMenuUpdated
+### Uncommitted Changes
+Assets/Editor/LevelEditorWindow.cs
+Assets/Resources/Lang/en.txt
+Assets/Scripts/Ball.cs
+Assets/Scripts/BallArt.cs
+Assets/Scripts/CloudSync.cs
+Assets/Scripts/GameManager.cs
+Assets/Scripts/GameUI.Gamepad.cs
+Assets/Scripts/GameUI.Online.cs
+Assets/Scripts/GameUI.Portrait.cs
+Assets/Scripts/GameUI.Room.cs
+Assets/Scripts/GameUI.Secret.cs
+Assets/Scripts/GameUI.cs
+Assets/Scripts/LevelBuilder.cs
+Assets/Scripts/LevelDraft.cs
+Assets/Scripts/MenuView.cs
+Assets/Scripts/MultiplayerGame.Online.cs
+Assets/Scripts/MultiplayerGame.Pool.cs
+Assets/Scripts/MultiplayerGame.cs
+Assets/Scripts/Net.cs
+Assets/Scripts/PoolPhysics.cs
+Assets/Scripts/Rules.cs
+Assets/Tests/EditMode/BuildPhaseTests.cs
+Assets/Tests/EditMode/BuildPhaseTests.cs.meta
+Assets/Tests/EditMode/RulesTests.cs
+CLAUDE.md
+production/session-logs/.session-end.hash
+production/session-logs/session-cost.md
+production/session-logs/session-log.md
+---
+
+## Session End: 20261202_201456
+### Commits
+4c2599f uiMenuUpdated
+### Uncommitted Changes
+Assets/Editor/LevelEditorWindow.cs
+Assets/Resources/Lang/en.txt
+Assets/Scripts/Ball.cs
+Assets/Scripts/BallArt.cs
+Assets/Scripts/CloudSync.cs
+Assets/Scripts/GameManager.cs
+Assets/Scripts/GameUI.Gamepad.cs
+Assets/Scripts/GameUI.Online.cs
+Assets/Scripts/GameUI.Portrait.cs
+Assets/Scripts/GameUI.Room.cs
+Assets/Scripts/GameUI.Secret.cs
+Assets/Scripts/GameUI.cs
+Assets/Scripts/LevelBuilder.cs
+Assets/Scripts/LevelDraft.cs
+Assets/Scripts/MenuView.cs
+Assets/Scripts/MultiplayerGame.Online.cs
+Assets/Scripts/MultiplayerGame.Pool.cs
+Assets/Scripts/MultiplayerGame.cs
+Assets/Scripts/Net.cs
+Assets/Scripts/PoolPhysics.cs
+Assets/Scripts/Rules.cs
+Assets/Tests/EditMode/BuildPhaseTests.cs
+Assets/Tests/EditMode/BuildPhaseTests.cs.meta
+Assets/Tests/EditMode/LangTests.cs
+Assets/Tests/EditMode/RulesTests.cs
+Blender/make_models.py
+CLAUDE.md
+production/session-logs/.session-end.hash
+production/session-logs/session-cost.md
+production/session-logs/session-log.md
+---
+
+## Session End: 20261202_202017
+### Commits
+4c2599f uiMenuUpdated
+### Uncommitted Changes
+Assets/Editor/LevelEditorWindow.cs
+Assets/Editor/MenuPrefabCreator.cs
+Assets/Resources/Lang/en.txt
+Assets/Resources/Menu/Menu.prefab
+Assets/Resources/Menu/RoomAssets.asset
+Assets/Scripts/Ball.cs
+Assets/Scripts/BallArt.cs
+Assets/Scripts/CloudSync.cs
+Assets/Scripts/GameManager.cs
+Assets/Scripts/GameUI.Gamepad.cs
+Assets/Scripts/GameUI.Online.cs
+Assets/Scripts/GameUI.Portrait.cs
+Assets/Scripts/GameUI.Room.cs
+Assets/Scripts/GameUI.Secret.cs
+Assets/Scripts/GameUI.cs
+Assets/Scripts/LevelBuilder.cs
+Assets/Scripts/LevelDraft.cs
+Assets/Scripts/MenuView.cs
+Assets/Scripts/MultiplayerGame.Online.cs
+Assets/Scripts/MultiplayerGame.Pool.cs
+Assets/Scripts/MultiplayerGame.cs
+Assets/Scripts/Net.cs
+Assets/Scripts/PoolPhysics.cs
+Assets/Scripts/Rules.cs
+Assets/Tests/EditMode/BuildPhaseTests.cs
+Assets/Tests/EditMode/BuildPhaseTests.cs.meta
+Assets/Tests/EditMode/LangTests.cs
+Assets/Tests/EditMode/RulesTests.cs
+Blender/make_models.py
+CLAUDE.md
+production/session-logs/.session-end.hash
+production/session-logs/compaction-log.txt
+production/session-logs/session-cost.md
+production/session-logs/session-log.md
+---
+
+## Session End: 20261202_205049
+### Commits
+4c2599f uiMenuUpdated
+### Uncommitted Changes
+Assets/Editor/LevelEditorWindow.cs
+Assets/Editor/MenuPrefabCreator.cs
+Assets/Resources/Lang/en.txt
+Assets/Resources/Menu/Menu.prefab
+Assets/Resources/Menu/RoomAssets.asset
+Assets/Resources/Pieces.meta
+Assets/Resources/Pieces/Curva.txt
+Assets/Resources/Pieces/Curva.txt.meta
+Assets/Resources/Pieces/Ghiaccio.txt
+Assets/Resources/Pieces/Ghiaccio.txt.meta
+Assets/Resources/Pieces/Rampa.txt
+Assets/Resources/Pieces/Rampa.txt.meta
+Assets/Resources/Pieces/Rettilineo.txt
+Assets/Resources/Pieces/Rettilineo.txt.meta
+Assets/Resources/Pieces/Salto.txt
+Assets/Resources/Pieces/Salto.txt.meta
+Assets/Resources/Pieces/Slalom.txt
+Assets/Resources/Pieces/Slalom.txt.meta
+Assets/Resources/Pieces/Spine.txt
+Assets/Resources/Pieces/Spine.txt.meta
+Assets/Resources/Pieces/Spinta.txt
+Assets/Resources/Pieces/Spinta.txt.meta
+Assets/Scripts/Ball.cs
+Assets/Scripts/BallArt.cs
+Assets/Scripts/CloudSync.cs
+Assets/Scripts/GameManager.cs
+Assets/Scripts/GameUI.Gamepad.cs
+Assets/Scripts/GameUI.Online.cs
+Assets/Scripts/GameUI.Portrait.cs
+Assets/Scripts/GameUI.Room.cs
+Assets/Scripts/GameUI.Secret.cs
+Assets/Scripts/GameUI.cs
+Assets/Scripts/LevelBuilder.cs
+Assets/Scripts/LevelDraft.cs
+Assets/Scripts/MenuView.cs
+Assets/Scripts/MultiplayerGame.Online.cs
+Assets/Scripts/MultiplayerGame.Pool.cs
+Assets/Scripts/MultiplayerGame.cs
+Assets/Scripts/Net.cs
+Assets/Scripts/PoolPhysics.cs
+Assets/Scripts/Rules.cs
+Assets/Tests/EditMode/BuildPhaseTests.cs
+Assets/Tests/EditMode/BuildPhaseTests.cs.meta
+Assets/Tests/EditMode/LangTests.cs
+Assets/Tests/EditMode/RulesTests.cs
+Blender/make_models.py
+CLAUDE.md
+production/session-logs/.session-end.hash
+production/session-logs/compaction-log.txt
+production/session-logs/session-cost.md
+production/session-logs/session-log.md
+---
+

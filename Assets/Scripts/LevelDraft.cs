@@ -269,7 +269,7 @@ public class LevelDraft
         cut = (Vector2Int.Min(a, b), Vector2Int.Max(a, b));
     }
 
-    // 90° clockwise around the clip's anchor: far side (+z) -> right (+x), like LevelBuilder.PieceCells
+    // 90° clockwise around the clip's anchor: far side (+z) -> right (+x)
     static Vector2Int Turn(Vector2Int k) => new(k.y, -k.x);
 
     /// <summary>Turns the clip in hand by 90° steps (clockwise for positive turns); oriented tiles turn with it.</summary>
